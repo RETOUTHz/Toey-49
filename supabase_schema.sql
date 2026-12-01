@@ -14,9 +14,13 @@ create table if not exists public.students (
   name text not null,
   student_class text default '',
   descriptors jsonb default '[]'::jsonb,
+  photos jsonb default '[]'::jsonb,
   photo_url text default '',
   created_at timestamptz default now()
 );
+
+-- เพิ่มคอลัมน์ photos สำหรับตารางเดิม (รองรับหลายใบหน้าไม่จำกัด)
+alter table public.students add column if not exists photos jsonb default '[]'::jsonb;
 
 -- 2. ตารางการเช็คชื่อเข้าเรียน (Attendance)
 create table if not exists public.attendance (

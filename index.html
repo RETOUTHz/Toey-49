@@ -387,20 +387,25 @@
               </div>
 
               <div class="studio-filmstrip-section">
+                <!-- Existing Saved Faces (Preserved when adding more) -->
+                <div id="existing-faces-box" class="existing-faces-box hidden">
+                  <div class="existing-faces-header">
+                    <span class="existing-faces-title">ใบหน้าเดิมที่บันทึกไว้ (<span id="existing-faces-count">0</span> ภาพ)</span>
+                    <span class="existing-faces-badge">คงอยู่ตลอด • เพิ่มต่อได้ไม่จำกัด</span>
+                  </div>
+                  <div class="existing-faces-grid" id="existing-faces-grid"></div>
+                </div>
+
                 <div class="filmstrip-header">
                   <div>
-                    <label>ชุดภาพถ่ายใบหน้า (Contact Sheet)</label>
-                    <p>ต้องการอย่างน้อย <strong>3 ภาพ</strong> (ถ่ายในมุมหรือองศาต่างกันเล็กน้อย)</p>
+                    <label>ถ่ายภาพใบหน้าเพิ่มเติม (เพิ่มได้ไม่จำกัด)</label>
+                    <p>ถ่ายเพิ่มได้เรื่อยๆ ระบบจะเก็บใบหน้าเดิมไว้ทั้งหมด (แนะนำรวม ≥ <strong>3 ภาพ</strong>)</p>
                   </div>
-                  <span class="capture-counter-pill" id="capture-count">0 / 5 ภาพ</span>
+                  <span class="capture-counter-pill" id="capture-count">เพิ่มใหม่ 0 ภาพ</span>
                 </div>
 
                 <div class="capture-thumbnails-grid" id="capture-thumbnails">
-                  <div class="thumb-slot"><span class="slot-idx">#1</span></div>
-                  <div class="thumb-slot"><span class="slot-idx">#2</span></div>
-                  <div class="thumb-slot"><span class="slot-idx">#3</span></div>
-                  <div class="thumb-slot"><span class="slot-idx">#4</span></div>
-                  <div class="thumb-slot"><span class="slot-idx">#5</span></div>
+                  <div class="thumb-slot"><span class="slot-idx">+</span></div>
                 </div>
               </div>
 

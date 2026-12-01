@@ -1216,8 +1216,167 @@ input, button, select, textarea {
 
 .capture-thumbnails-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(58px, 1fr));
+  gap: 8px;
+}
+
+.existing-faces-box {
+  background: #ffffff;
+  border: 1px solid var(--emerald-border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+}
+
+.existing-faces-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.existing-faces-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--emerald-text);
+}
+
+.existing-faces-badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--emerald-text);
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.existing-faces-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.existing-face-thumb {
+  aspect-ratio: 1;
+  border-radius: var(--radius-xs);
+  border: 1.5px solid var(--emerald-border);
+  background: var(--emerald-soft);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.existing-face-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.legacy-face-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--emerald-text);
+}
+
+.btn-del-single-face {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.75);
+  color: #ffffff;
+  border: none;
+  font-size: 11px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: background var(--transition-fast);
+}
+
+.btn-del-single-face:hover {
+  background: #dc2626;
+  opacity: 1;
+}
+
+/* Student Card Face Gallery Strip */
+.student-faces-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.face-mini-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1.5px solid var(--emerald-border);
+  background: var(--emerald-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.face-mini-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.face-mini-legacy {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--emerald-text);
+}
+
+.face-mini-add {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  border: 1.5px dashed var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 1.05rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all var(--transition-fast);
+}
+
+.face-mini-add:hover {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
 }
 
 .thumb-slot, .thumb-placeholder, .thumb-captured {

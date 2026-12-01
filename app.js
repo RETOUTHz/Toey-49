@@ -17,6 +17,9 @@ const state = {
   currentPage: 'attendance',
   cameraStream: null,
   regCameraStream: null,
+  editingStudentId: null,
+  existingDescriptors: [],
+  existingPhotos: [],
   capturedDescriptors: [],
   capturedPhotos: [],
   isCameraOn: false,
@@ -117,6 +120,23 @@ function showConfirm(title, message) {
 // ==========================================
 const LS_STUDENTS = 'faceclass_students';
 const LS_ATTENDANCE = 'faceclass_attendance';
+const LS_STUDENT_PHOTOS = 'faceclass_student_photos';
+
+function lsGetStudentPhotosCache() {
+  try { return JSON.parse(localStorage.getItem(LS_STUDENT_PHOTOS)) || {}; } catch { return {}; }
+}
+
+function lsSaveStudentPhotosCache(studentId, photos) {
+  try {
+    const cache = lsGetStudentPhotosCache();
+    if (!photos || photos.length === 0) {
+      delete cache[String(studentId)];
+    } else {
+      cache[String(studentId)] = photos;
+    }
+    localStorage.setItem(LS_STUDENT_PHOTOS, JSON.stringify(cache));
+  } catch (e) { console.warn('lsSaveStudentPhotosCache:', e); }
+}
 
 function lsGetStudents() {
   try { return JSON.parse(localStorage.getItem(LS_STUDENTS)) || []; } catch { return []; }
@@ -126,7 +146,8 @@ function lsSaveStudents(students) {
   // Serialize descriptors as arrays for storage
   const toSave = students.map(s => ({
     ...s,
-    descriptors: s.descriptors ? s.descriptors.map(d => Array.from(d)) : []
+    descriptors: s.descriptors ? s.descriptors.map(d => Array.from(d)) : [],
+    photos: Array.isArray(s.photos) ? s.photos : []
   }));
   localStorage.setItem(LS_STUDENTS, JSON.stringify(toSave));
 }
@@ -166,18 +187,27 @@ function lsGetAllAttendance() {
 // SUPABASE OPERATIONS
 // ==========================================
 async function sbSaveStudent(student) {
+  lsSaveStudentPhotosCache(student.studentId, student.photos || []);
   if (window.__fcMode !== 'supabase') return;
   const client = window.__fcSupabase;
+  const primaryPhoto = (Array.isArray(student.photos) ? student.photos.find(Boolean) : '') || student.photoUrl || '';
   const toSave = {
     id: student.id,
     student_id: student.studentId,
     name: student.name,
     student_class: student.studentClass || '',
     descriptors: student.descriptors ? student.descriptors.map(d => Array.from(d)) : [],
-    photo_url: student.photoUrl || '',
+    photos: Array.isArray(student.photos) ? student.photos : [],
+    photo_url: primaryPhoto,
     created_at: student.createdAt || new Date().toISOString()
   };
-  const { error } = await client.from('students').upsert(toSave, { onConflict: 'student_id' });
+  let { error } = await client.from('students').upsert(toSave, { onConflict: 'student_id' });
+  // Fallback if remote Supabase table does not yet have `photos` column
+  if (error && error.message && error.message.toLowerCase().includes('photos')) {
+    delete toSave.photos;
+    const retry = await client.from('students').upsert(toSave, { onConflict: 'student_id' });
+    error = retry.error;
+  }
   if (error) {
     console.error('sbSaveStudent error:', error);
     throw new Error(error.message || 'บันทึกข้อมูลนักเรียนลง Supabase ไม่สำเร็จ');
@@ -185,6 +215,7 @@ async function sbSaveStudent(student) {
 }
 
 async function sbDeleteStudent(studentId) {
+  lsSaveStudentPhotosCache(studentId, []);
   if (window.__fcMode !== 'supabase') return;
   const client = window.__fcSupabase;
   const { error } = await client.from('students').delete().eq('student_id', studentId);
@@ -213,6 +244,7 @@ async function sbGetStudents() {
     studentId: d.student_id,
     studentClass: d.student_class,
     descriptors: (d.descriptors || []).map(arr => new Float32Array(arr)),
+    photos: Array.isArray(d.photos) ? d.photos : null,
     photoUrl: d.photo_url,
     createdAt: d.created_at
   }));
@@ -360,6 +392,8 @@ async function loadStudents() {
     });
   }
 
+  const photosCache = lsGetStudentPhotosCache();
+
   state.students = m64Raw.map(raw => {
     const sid = String(raw.student_id);
     const existing = savedMap.get(sid);
@@ -371,6 +405,24 @@ async function loadStudents() {
       descriptors = existing.descriptors.map(d => d instanceof Float32Array ? d : new Float32Array(d));
     }
 
+    const legacyPhotoUrl = existing?.photoUrl || existing?.photo_url || '';
+    let photos = [];
+    if (Array.isArray(existing?.photos) && existing.photos.length > 0) {
+      photos = existing.photos.slice();
+    } else if (Array.isArray(photosCache[sid]) && photosCache[sid].length > 0) {
+      photos = photosCache[sid].slice();
+    } else if (legacyPhotoUrl) {
+      photos = [legacyPhotoUrl];
+    }
+
+    // Pad photos array so every descriptor has a corresponding display slot
+    while (photos.length < descriptors.length) {
+      photos.push('');
+    }
+    if (photos.length > descriptors.length) {
+      photos = photos.slice(0, descriptors.length);
+    }
+
     return {
       id: existing?.id || `student_${sid}`,
       studentId: sid,
@@ -378,7 +430,8 @@ async function loadStudents() {
       name: name,
       studentClass: raw.room || 'ม.6/4',
       descriptors: descriptors,
-      photoUrl: existing?.photoUrl || existing?.photo_url || '',
+      photos: photos,
+      photoUrl: photos.find(Boolean) || legacyPhotoUrl,
       createdAt: existing?.createdAt || existing?.created_at || raw.created_at || new Date().toISOString()
     };
   });
@@ -406,8 +459,10 @@ async function deleteStudentFace(studentId) {
   const target = state.students.find(s => String(s.studentId) === String(studentId));
   if (target) {
     target.descriptors = [];
+    target.photos = [];
     target.photoUrl = '';
   }
+  lsSaveStudentPhotosCache(studentId, []);
   if (window.__fcMode === 'supabase') {
     await sbDeleteStudent(studentId);
   } else {
@@ -1171,7 +1226,7 @@ function startRegDetection() {
           const detected = detections.length > 0;
           state.faceDetected = detected;
           if (captureBtn) {
-            captureBtn.disabled = !detected || state.capturedDescriptors.length >= 5;
+            captureBtn.disabled = !detected;
           }
 
           if (detected) {
@@ -1243,7 +1298,7 @@ function startRegDetection() {
 }
 
 async function capturePhoto() {
-  if (!state.faceDetected || state.capturedDescriptors.length >= 5) return;
+  if (!state.faceDetected) return;
 
   const video = document.getElementById('reg-video');
   const detections = await faceapi
@@ -1273,13 +1328,17 @@ async function capturePhoto() {
     return;
   }
 
-  // Quality check: Consistency with previously captured photos
-  if (state.capturedDescriptors.length > 0) {
-    const firstDesc = state.capturedDescriptors[0];
-    const diff = faceapi.euclideanDistance(detection.descriptor, firstDesc);
-    if (diff > 0.45) {
-      showToast('ใบหน้านี้ดูต่างจากภาพแรกมากเกินไป กรุณาให้ผู้เรียนคนเดิมมองตรงแล้วถ่ายใหม่', 'warning', 3000);
-      return;
+  // Soft consistency check across existing + newly captured faces (allows glasses/angles)
+  const referencePool = [...state.existingDescriptors, ...state.capturedDescriptors];
+  if (referencePool.length > 0) {
+    let minDiff = Infinity;
+    for (const ref of referencePool) {
+      const vec = ref instanceof Float32Array ? ref : new Float32Array(ref);
+      const d = faceapi.euclideanDistance(detection.descriptor, vec);
+      if (d < minDiff) minDiff = d;
+    }
+    if (minDiff > 0.55) {
+      showToast('⚠️ ใบหน้าต่างจากภาพเดิมมาก กรุณาตรวจสอบว่าเป็นนักเรียนคนเดียวกัน', 'warning', 3000);
     }
   }
 
@@ -1312,32 +1371,141 @@ async function capturePhoto() {
     faceCtx.drawImage(tmpCanvas, 0, 0, video.videoWidth, video.videoHeight, 0, 0, 80, 80);
   }
 
-  const photoDataUrl = faceCanvas.toDataURL('image/jpeg', 0.8);
+  const photoDataUrl = faceCanvas.toDataURL('image/jpeg', 0.72);
 
   state.capturedDescriptors.push(detection.descriptor);
   state.capturedPhotos.push(photoDataUrl);
   updateCaptureThumbnails();
 
-  showToast(`ถ่ายภาพที่ ${state.capturedDescriptors.length} สำเร็จ`, 'success', 1500);
+  const totalCount = state.existingDescriptors.length + state.capturedDescriptors.length;
+  showToast(`ถ่ายเพิ่มสำเร็จ (เพิ่มใหม่ ${state.capturedDescriptors.length} • รวม ${totalCount} ภาพ)`, 'success', 1500);
 }
+
+function renderExistingFaces() {
+  const box = document.getElementById('existing-faces-box');
+  const grid = document.getElementById('existing-faces-grid');
+  const countEl = document.getElementById('existing-faces-count');
+  if (!box || !grid) return;
+
+  const count = state.existingDescriptors.length;
+  if (count === 0) {
+    box.classList.add('hidden');
+    grid.innerHTML = '';
+    if (countEl) countEl.textContent = '0';
+    return;
+  }
+
+  box.classList.remove('hidden');
+  if (countEl) countEl.textContent = String(count);
+
+  const hasLegacyWithoutPhoto = state.existingDescriptors.some((_, idx) => !state.existingPhotos[idx]);
+
+  grid.innerHTML = state.existingDescriptors.map((_, idx) => {
+    const photo = state.existingPhotos[idx];
+    return `
+      <div class="existing-face-thumb" title="${photo ? `ใบหน้าเดิม #${idx + 1}` : `ข้อมูลใบหน้า AI เดิม #${idx + 1} (บันทึกไว้ก่อนหน้า)`}">
+        ${photo
+          ? `<img src="${photo}" alt="ใบหน้าเดิม #${idx + 1}">`
+          : `<div class="legacy-face-placeholder">
+               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                 <circle cx="12" cy="7" r="4"/>
+               </svg>
+               <span>#${idx + 1}</span>
+             </div>`}
+        <button type="button" class="btn-del-single-face" onclick="removeExistingFaceAction(${idx})" title="ลบเฉพาะใบหน้านี้">×</button>
+      </div>
+    `;
+  }).join('') + (hasLegacyWithoutPhoto
+    ? `<div style="grid-column:1/-1;font-size:0.7rem;color:#64748b;margin-top:2px;">หมายเหตุ: ใบหน้า #2–#${count} ที่เก็บไว้ก่อนหน้านี้ถูกบันทึกเป็นรหัส AI ไว้แล้ว (ภาพใหม่ที่ถ่ายเพิ่มจะแสดงรูปครบทุกภาพ)</div>`
+    : '');
+}
+
+window.removeCapturedPhotoAction = (index) => {
+  state.capturedDescriptors.splice(index, 1);
+  state.capturedPhotos.splice(index, 1);
+  updateCaptureThumbnails();
+};
+
+window.removeExistingFaceAction = async (index) => {
+  const sid = state.editingStudentId || document.getElementById('student-id')?.value?.trim();
+  const student = state.students.find(s => String(s.studentId) === String(sid));
+  if (!student) return;
+
+  const confirmed = await showConfirm(
+    'ลบใบหน้านี้ออก',
+    `ต้องการลบใบหน้าที่ #${index + 1} ของ "${student.name}" ออกหรือไม่? (ใบหน้าอื่นจะยังคงอยู่ครบ)`
+  );
+  if (!confirmed) return;
+
+  state.existingDescriptors.splice(index, 1);
+  state.existingPhotos.splice(index, 1);
+
+  const updatedStudent = {
+    ...student,
+    descriptors: state.existingDescriptors.slice(),
+    photos: state.existingPhotos.slice(),
+    photoUrl: state.existingPhotos.find(Boolean) || ''
+  };
+
+  try {
+    if (updatedStudent.descriptors.length === 0) {
+      await deleteStudentFace(student.studentId);
+    } else {
+      await saveStudent(updatedStudent);
+    }
+    renderExistingFaces();
+    updateCaptureThumbnails();
+    populateStudentPicker();
+    renderStudentsGrid();
+    updateCounters();
+    showToast(`ลบใบหน้าที่ #${index + 1} เรียบร้อยแล้ว`, 'success');
+  } catch (e) {
+    showToast('เกิดข้อผิดพลาดในการลบ: ' + e.message, 'error');
+  }
+};
 
 function updateCaptureThumbnails() {
   const container = document.getElementById('capture-thumbnails');
+  if (!container) return;
   container.innerHTML = '';
-  for (let i = 0; i < 5; i++) {
-    const div = document.createElement('div');
-    if (state.capturedPhotos[i]) {
+
+  if (state.capturedPhotos.length === 0) {
+    const slot = document.createElement('div');
+    slot.className = 'thumb-placeholder';
+    slot.innerHTML = `<span>+</span>`;
+    container.appendChild(slot);
+  } else {
+    state.capturedPhotos.forEach((photo, idx) => {
+      const div = document.createElement('div');
       div.className = 'thumb-captured';
-      div.innerHTML = `<img src="${state.capturedPhotos[i]}" alt="ภาพที่ ${i+1}">`;
-    } else {
-      div.className = 'thumb-placeholder';
-      div.innerHTML = `<span>${i + 1}</span>`;
-    }
-    container.appendChild(div);
+      div.innerHTML = `
+        <img src="${photo}" alt="ภาพใหม่ #${idx + 1}">
+        <button type="button" class="btn-del-single-face" onclick="removeCapturedPhotoAction(${idx})" title="ลบภาพนี้">×</button>
+      `;
+      container.appendChild(div);
+    });
   }
-  document.getElementById('capture-count').textContent =
-    `ถ่ายแล้ว ${state.capturedDescriptors.length}/5 ภาพ (ต้องการอย่างน้อย 3)`;
-  document.getElementById('save-student-btn').disabled = state.capturedDescriptors.length < 3;
+
+  const newCount = state.capturedDescriptors.length;
+  const totalCount = state.existingDescriptors.length + newCount;
+  const countEl = document.getElementById('capture-count');
+  if (countEl) {
+    countEl.textContent = state.existingDescriptors.length > 0
+      ? `เพิ่มใหม่ ${newCount} • รวม ${totalCount} ภาพ`
+      : `ถ่ายแล้ว ${newCount} ภาพ (เพิ่มได้ไม่จำกัด)`;
+  }
+
+  const saveBtn = document.getElementById('save-student-btn');
+  if (saveBtn) {
+    saveBtn.disabled = newCount === 0 || totalCount === 0;
+    const span = saveBtn.querySelector('span');
+    if (span) {
+      span.textContent = state.existingDescriptors.length > 0
+        ? `บันทึกเพิ่มใบหน้า (รวม ${totalCount} ภาพ)`
+        : 'บันทึกนักเรียนลงฐานข้อมูล';
+    }
+  }
 }
 
 function populateStudentPicker() {
@@ -1347,7 +1515,7 @@ function populateStudentPicker() {
   let html = `<option value="">-- เลือกรายชื่อนักเรียน ม.6/4 --</option>`;
   state.students.forEach(s => {
     const hasFace = s.descriptors && s.descriptors.length > 0;
-    const statusText = hasFace ? `✓ (ลงทะเบียนแล้ว ${s.descriptors.length} ภาพ)` : `(ยังไม่ลงทะเบียน)`;
+    const statusText = hasFace ? `✓ (${s.descriptors.length} ใบหน้า)` : `(ยังไม่ลงทะเบียน)`;
     html += `<option value="${s.studentId}">เลขที่ ${s.studentNumber}: ${s.name} [รหัส ${s.studentId}] ${statusText}</option>`;
   });
   picker.innerHTML = html;
@@ -1370,16 +1538,27 @@ window.startRegisterForStudent = (studentId) => {
   if (classInput) classInput.value = student.studentClass || 'ม.6/4';
   if (picker) picker.value = student.studentId;
 
-  // Clear previous captured photos/descriptors to start fresh
+  // Preserve all existing faces of this student so new captures append cleanly
+  state.editingStudentId = student.studentId;
+  state.existingDescriptors = (student.descriptors || []).slice();
+  const existingPhotos = Array.isArray(student.photos) && student.photos.length > 0
+    ? student.photos.slice()
+    : (student.photoUrl ? [student.photoUrl] : []);
+  while (existingPhotos.length < state.existingDescriptors.length) {
+    existingPhotos.push('');
+  }
+  state.existingPhotos = existingPhotos.slice(0, state.existingDescriptors.length);
+
   state.capturedDescriptors = [];
   state.capturedPhotos = [];
+  renderExistingFaces();
   updateCaptureThumbnails();
 
-  const hasFace = student.descriptors && student.descriptors.length > 0;
+  const hasFace = state.existingDescriptors.length > 0;
   if (hasFace) {
-    showToast(`เลือก "${student.name}" (ม.6/4) แล้ว — มีข้อมูลใบหน้าเดิมอยู่ (${student.descriptors.length} ภาพ) สามารถถ่ายใหม่เพื่ออัปเดตได้`, 'info', 3000);
+    showToast(`เลือก "${student.name}" — มีใบหน้าเดิม ${state.existingDescriptors.length} ภาพ สามารถถ่ายเพิ่มได้เรื่อยๆ ไม่จำกัด`, 'info', 3200);
   } else {
-    showToast(`เลือก "${student.name}" (ม.6/4) แล้ว สามารถถ่ายภาพ 3-5 ภาพเพื่อลงทะเบียนใบหน้าได้ทันที`, 'success', 3000);
+    showToast(`เลือก "${student.name}" แล้ว สามารถถ่ายภาพใบหน้าได้ไม่จำกัดจำนวน`, 'success', 3000);
   }
 
   const videoEl = document.getElementById('reg-video');
@@ -1397,7 +1576,7 @@ async function saveNewStudent() {
   const cls = document.getElementById('student-class').value.trim();
 
   if (!name || !studentId) { showToast('กรุณากรอกชื่อและรหัสนักเรียน', 'warning'); return; }
-  if (state.capturedDescriptors.length < 3) { showToast('ต้องถ่ายภาพอย่างน้อย 3 ภาพ', 'warning'); return; }
+  if (state.capturedDescriptors.length < 1) { showToast('กรุณาถ่ายภาพอย่างน้อย 1 ภาพ', 'warning'); return; }
 
   const btn = document.getElementById('save-student-btn');
   btn.disabled = true;
@@ -1405,27 +1584,53 @@ async function saveNewStudent() {
 
   try {
     const existing = state.students.find(s => String(s.studentId) === String(studentId));
+    const baseDescriptors = (state.editingStudentId === studentId)
+      ? state.existingDescriptors
+      : (existing?.descriptors || []);
+    let basePhotos = (state.editingStudentId === studentId)
+      ? state.existingPhotos
+      : (Array.isArray(existing?.photos) ? existing.photos.slice() : (existing?.photoUrl ? [existing.photoUrl] : []));
+    while (basePhotos.length < baseDescriptors.length) {
+      basePhotos.push('');
+    }
+    basePhotos = basePhotos.slice(0, baseDescriptors.length);
+
+    const mergedDescriptors = [...baseDescriptors, ...state.capturedDescriptors];
+    const mergedPhotos = [...basePhotos, ...state.capturedPhotos];
+    const primaryPhoto = mergedPhotos.find(Boolean) || existing?.photoUrl || '';
+
     const student = {
       id: existing?.id || `student_${studentId}`,
       name,
       studentId,
       studentNumber: existing?.studentNumber || 0,
       studentClass: cls || 'ม.6/4',
-      descriptors: state.capturedDescriptors,
-      photoUrl: state.capturedPhotos[0] || '',
+      descriptors: mergedDescriptors,
+      photos: mergedPhotos,
+      photoUrl: primaryPhoto,
       createdAt: existing?.createdAt || new Date().toISOString()
     };
     await saveStudent(student);
     updateCounters();
     populateStudentPicker();
     renderStudentsGrid();
-    clearRegisterForm();
-    showToast(`ลงทะเบียนใบหน้า ${name} (ม.6/4) เรียบร้อยแล้ว`, 'success');
+
+    // Keep student selected with updated existing faces so user can see them & add even more
+    state.editingStudentId = studentId;
+    state.existingDescriptors = mergedDescriptors.slice();
+    state.existingPhotos = mergedPhotos.slice();
+    state.capturedDescriptors = [];
+    state.capturedPhotos = [];
+    renderExistingFaces();
+    updateCaptureThumbnails();
+
+    showToast(`บันทึกใบหน้าของ ${name} เรียบร้อยแล้ว (รวมทั้งหมด ${mergedDescriptors.length} ใบหน้า)`, 'success', 3000);
   } catch(e) {
     showToast('เกิดข้อผิดพลาด: ' + e.message, 'error');
   } finally {
-    btn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span>บันทึกนักเรียนลงฐานข้อมูล</span>`;
-    btn.disabled = state.capturedDescriptors.length < 3;
+    const totalCount = state.existingDescriptors.length + state.capturedDescriptors.length;
+    btn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span>${state.existingDescriptors.length > 0 ? `บันทึกเพิ่มใบหน้า (รวม ${totalCount} ภาพ)` : 'บันทึกนักเรียนลงฐานข้อมูล'}</span>`;
+    btn.disabled = state.capturedDescriptors.length === 0 || totalCount === 0;
   }
 }
 
@@ -1435,10 +1640,13 @@ function clearRegisterForm() {
   document.getElementById('student-class').value = '';
   const picker = document.getElementById('m64-student-picker');
   if (picker) picker.value = '';
+  state.editingStudentId = null;
+  state.existingDescriptors = [];
+  state.existingPhotos = [];
   state.capturedDescriptors = [];
   state.capturedPhotos = [];
+  renderExistingFaces();
   updateCaptureThumbnails();
-  document.getElementById('save-student-btn').disabled = true;
 }
 
 // ==========================================
@@ -1479,7 +1687,31 @@ function renderStudentsGrid() {
   }
 
   grid.innerHTML = filtered.map(s => {
-    const hasFace = s.descriptors && s.descriptors.length > 0;
+    const faceCount = s.descriptors ? s.descriptors.length : 0;
+    const hasFace = faceCount > 0;
+    const photosArr = Array.isArray(s.photos) && s.photos.length > 0
+      ? s.photos
+      : (s.photoUrl ? [s.photoUrl] : []);
+
+    let facesStripHtml = '';
+    if (hasFace) {
+      const thumbs = [];
+      for (let i = 0; i < faceCount; i++) {
+        const src = photosArr[i] || (i === 0 ? s.photoUrl : '');
+        if (src) {
+          thumbs.push(`<div class="face-mini-thumb" title="ใบหน้า #${i + 1}"><img src="${src}" alt="ใบหน้า ${i + 1}"></div>`);
+        } else {
+          thumbs.push(`<div class="face-mini-thumb face-mini-legacy" title="รหัสใบหน้า AI เดิม #${i + 1}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>${i + 1}</span></div>`);
+        }
+      }
+      facesStripHtml = `
+        <div class="student-faces-strip" onclick="event.stopPropagation()">
+          ${thumbs.join('')}
+          <button type="button" class="face-mini-add" onclick="startRegisterForStudent('${s.studentId}')" title="เพิ่มใบหน้าใหม่ไม่จำกัด">+</button>
+        </div>
+      `;
+    }
+
     return `
       <div class="student-card student-card-clickable" id="sc-${s.id}" onclick="handleCardClick(event, '${s.studentId}')">
         <div class="student-card-header-row">
@@ -1493,7 +1725,7 @@ function renderStudentsGrid() {
               <span class="student-number-pill">เลขที่ ${s.studentNumber || '—'}</span>
               <span class="student-card-id">${s.studentId}</span>
             </div>
-            <div class="student-card-name" title="คลิกเพื่อลงทะเบียน ${s.name}">${s.name}</div>
+            <div class="student-card-name" title="คลิกเพื่อเพิ่มใบหน้า ${s.name}">${s.name}</div>
           </div>
         </div>
 
@@ -1501,10 +1733,12 @@ function renderStudentsGrid() {
           <span class="student-card-class">${s.studentClass || 'ม.6/4'}</span>
           <span class="student-card-face-badge ${hasFace ? 'has-face' : 'no-face'}">
             ${hasFace
-              ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> ลงทะเบียนแล้ว (${s.descriptors.length})`
+              ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> มี ${faceCount} ใบหน้า`
               : `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> ยังไม่มีใบหน้า`}
           </span>
         </div>
+
+        ${facesStripHtml}
 
         <div class="student-card-actions" onclick="event.stopPropagation()">
           <button class="${hasFace ? 'btn-secondary' : 'btn-primary'} btn-sm btn-reg-direct" onclick="startRegisterForStudent('${s.studentId}')">
@@ -1512,10 +1746,10 @@ function renderStudentsGrid() {
               <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
               <circle cx="12" cy="13" r="4"/>
             </svg>
-            <span>${hasFace ? 'ถ่ายภาพใหม่' : 'ลงทะเบียนใบหน้า'}</span>
+            <span>${hasFace ? '+ เพิ่มใบหน้า' : 'ลงทะเบียนใบหน้า'}</span>
           </button>
           ${hasFace ? `
-            <button class="btn-danger-outline btn-sm btn-remove-reg" onclick="deleteStudentAction('${s.studentId}')" title="เอาข้อมูลลงทะเบียนออก">
+            <button class="btn-danger-outline btn-sm btn-remove-reg" onclick="deleteStudentAction('${s.studentId}')" title="เอาข้อมูลลงทะเบียนทั้งหมดออก">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
               <span>เอาออก</span>
             </button>
@@ -1535,6 +1769,12 @@ window.deleteStudentAction = async (studentId) => {
   );
   if (!confirmed) return;
   await deleteStudent(student.studentId);
+  if (String(state.editingStudentId) === String(student.studentId)) {
+    state.existingDescriptors = [];
+    state.existingPhotos = [];
+    renderExistingFaces();
+    updateCaptureThumbnails();
+  }
   populateStudentPicker();
   renderStudentsGrid();
   updateCounters();
@@ -1977,9 +2217,13 @@ create table if not exists public.students (
   name text not null,
   student_class text default '',
   descriptors jsonb default '[]'::jsonb,
+  photos jsonb default '[]'::jsonb,
   photo_url text default '',
   created_at timestamptz default now()
 );
+
+-- เพิ่มคอลัมน์ photos สำหรับตารางเดิม
+alter table public.students add column if not exists photos jsonb default '[]'::jsonb;
 
 -- 2. ตารางการเช็คชื่อเข้าเรียน (Attendance)
 create table if not exists public.attendance (
