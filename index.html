@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>TAYTAE67676767</title>
   <meta name="description"
     content="ระบบเช็คชื่อนักเรียนด้วยการจดจำใบหน้าผ่านเว็บ รวดเร็ว แม่นยำ เชื่อมต่อ Supabase Cloud" />
@@ -219,9 +219,12 @@
             </div>
             <div class="stat-pill present-pill">
               <span class="stat-indicator-emerald"></span>
-              <span class="stat-label">เช็คชื่อแล้ว</span>
+              <span class="stat-label">เช็คแล้ว</span>
               <span class="stat-num" id="today-present-count">0</span>
             </div>
+            <button class="btn-icon mobile-cloud-btn" id="mobile-connection-btn" title="ตั้งค่าการเชื่อมต่อฐานข้อมูล" aria-label="ตั้งค่าการเชื่อมต่อ">
+              <span class="mobile-cloud-dot" id="mobile-cloud-dot"></span>
+            </button>
           </div>
         </div>
       </header>
@@ -238,8 +241,17 @@
                 <span class="hud-status-text" id="camera-status-text">กล้องพร้อมตรวจจับ</span>
               </div>
               <div class="hud-telemetry">
-                <span class="hud-chip">1080P • 30FPS</span>
-                <span class="hud-chip" id="rec-dot-wrap"><span class="rec-dot" id="rec-dot"></span>กล้องทำงาน</span>
+                <span class="hud-chip hud-chip-res">1080P • 30FPS</span>
+                <span class="hud-chip" id="rec-dot-wrap"><span class="rec-dot" id="rec-dot"></span><span class="rec-label">กล้องทำงาน</span></span>
+                <button class="btn-icon" id="switch-facing-btn" title="สลับกล้องหน้า / กล้องหลัง">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z" />
+                    <path d="M16 11a4 4 0 0 0-6.83-2.83L8 9.34" />
+                    <polyline points="8 6 8 9.5 11.5 9.5" />
+                    <path d="M8 15a4 4 0 0 0 6.83 2.83L16 16.66" />
+                    <polyline points="16 20 16 16.5 12.5 16.5" />
+                  </svg>
+                </button>
                 <button class="btn-icon" id="flip-camera-btn" title="กลับด้านกล้อง / สลับซ้าย-ขวา">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M7 16V4m0 0L3 8m4-4l4 4m6 4v12m0 0l4-4m-4 4l-4-4" />
@@ -443,6 +455,14 @@
                 <span class="shutter-label">ถ่ายภาพ</span>
               </button>
 
+              <button class="btn-secondary btn-sm" id="reg-switch-facing-btn" title="สลับกล้องหน้า / กล้องหลัง">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z" />
+                  <path d="M16 11a4 4 0 0 0-6.83-2.83" />
+                  <path d="M8 15a4 4 0 0 0 6.83 2.83" />
+                </svg>
+                <span>สลับหน้า/หลัง</span>
+              </button>
               <button class="btn-secondary btn-sm" id="reg-flip-camera-btn" title="กลับด้านกล้อง / สลับซ้าย-ขวา">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M7 16V4m0 0L3 8m4-4l4 4m6 4v12m0 0l4-4m-4 4l-4-4" />
@@ -629,6 +649,48 @@
       </section>
 
     </main>
+
+    <!-- MOBILE BOTTOM NAVIGATION -->
+    <nav class="mobile-bottom-nav" aria-label="เมนูหลักมือถือ">
+      <button class="mobile-nav-item active" data-page="attendance" id="mnav-attendance">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+          <polyline points="10 17 15 12 10 7" />
+          <line x1="15" y1="12" x2="3" y2="12" />
+        </svg>
+        <span>เช็คชื่อ</span>
+      </button>
+
+      <button class="mobile-nav-item" data-page="register" id="mnav-register">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <circle cx="8.5" cy="7" r="4" />
+          <line x1="20" y1="8" x2="20" y2="14" />
+          <line x1="23" y1="11" x2="17" y2="11" />
+        </svg>
+        <span>ลงทะเบียน</span>
+      </button>
+
+      <button class="mobile-nav-item" data-page="students" id="mnav-students">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+        <span>รายชื่อ</span>
+      </button>
+
+      <button class="mobile-nav-item" data-page="reports" id="mnav-reports">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="16" y1="13" x2="8" y2="13" />
+          <line x1="16" y1="17" x2="8" y2="17" />
+        </svg>
+        <span>รายงาน</span>
+      </button>
+    </nav>
   </div>
 
   <!-- TOAST NOTIFICATIONS -->

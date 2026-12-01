@@ -6,6 +6,11 @@ import { initSupabase, initDemoMode, getSavedConfig } from './supabase-config.js
 // ==========================================
 // STATE
 // ==========================================
+function isMobileDevice() {
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
+    (typeof window !== 'undefined' && window.innerWidth <= 768);
+}
+
 const state = {
   students: [],           // { id, name, studentId, class, descriptors: Float32Array[], photoUrl }
   todayAttendance: {},    // { [studentId]: { time, name } }
@@ -19,10 +24,15 @@ const state = {
   faceDetected: false,
   detectionInterval: null,
   regDetectionInterval: null,
+  attendanceLoopId: 0,
+  regLoopId: 0,
+  facingMode: 'user',
   recognitionCooldown: {},  // prevent double-recording
   todayKey: '',
   modelsLoaded: false,
-  mirrorCamera: localStorage.getItem('faceclass_mirror_camera') === 'true',
+  mirrorCamera: localStorage.getItem('faceclass_mirror_camera') !== null
+    ? localStorage.getItem('faceclass_mirror_camera') === 'true'
+    : isMobileDevice(),
   verification: {
     studentId: null,
     consecutiveCount: 0,
@@ -496,20 +506,43 @@ window.removeAttendanceAction = async (studentId, dateKey = null) => {
 // ==========================================
 // FACE-API MODELS LOADING
 // ==========================================
-const MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights';
+const LOCAL_MODEL_URL = './models';
+const CDN_MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
+const FALLBACK_MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights';
+
+async function loadModelsFromUri(baseUri) {
+  updateLoadingStatus('กำลังโหลด AI ตรวจจับใบหน้า (1/3)...', 20);
+  await faceapi.nets.ssdMobilenetv1.loadFromUri(baseUri);
+
+  updateLoadingStatus('กำลังโหลด AI โครงสร้างหน้า (2/3)...', 55);
+  await faceapi.nets.faceLandmark68Net.loadFromUri(baseUri);
+
+  updateLoadingStatus('กำลังโหลด AI จดจำใบหน้า (3/3)...', 85);
+  await faceapi.nets.faceRecognitionNet.loadFromUri(baseUri);
+}
 
 async function loadModels() {
-  updateLoadingStatus('โหลดโมเดล SSD MobileNet...', 20);
-  await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
+  const urls = location.protocol === 'file:'
+    ? [CDN_MODEL_URL, FALLBACK_MODEL_URL]
+    : [LOCAL_MODEL_URL, CDN_MODEL_URL, FALLBACK_MODEL_URL];
 
-  updateLoadingStatus('โหลดโมเดล Face Landmark...', 50);
-  await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
-
-  updateLoadingStatus('โหลดโมเดล Face Recognition...', 80);
-  await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
-
-  updateLoadingStatus('พร้อมใช้งาน!', 100);
-  state.modelsLoaded = true;
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      await loadModelsFromUri(url);
+      state.modelsLoaded = true;
+      updateLoadingStatus('พร้อมใช้งาน!', 100);
+      if (state.isCameraOn) {
+        const statusText = document.getElementById('camera-status-text');
+        if (statusText) statusText.textContent = 'กำลังสแกน';
+      }
+      return;
+    } catch (err) {
+      console.warn('Failed loading models from', url, err);
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('ไม่สามารถโหลดโมเดล AI ได้');
 }
 
 function updateLoadingStatus(text, progress) {
@@ -517,33 +550,97 @@ function updateLoadingStatus(text, progress) {
   if (statusEl) statusEl.textContent = text;
   const barEl = document.getElementById('loading-bar');
   if (barEl) barEl.style.width = progress + '%';
+
+  const camStatus = document.getElementById('camera-status-text');
+  if (camStatus && !state.modelsLoaded) {
+    camStatus.textContent = text;
+  }
+  const regIndicator = document.getElementById('face-detected-indicator');
+  if (regIndicator && !state.modelsLoaded) {
+    regIndicator.innerHTML = `<span class="indicator-dot"></span><span>${text}</span>`;
+  }
 }
 
 // ==========================================
 // CAMERA
 // ==========================================
 async function startCamera(videoEl, onStart) {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
-    });
-    videoEl.srcObject = stream;
-    await new Promise(r => videoEl.addEventListener('loadedmetadata', r, { once: true }));
-    try {
-      await videoEl.play();
-    } catch (playErr) {
-      console.warn('Autoplay error:', playErr);
-    }
-    if (onStart) onStart(stream);
-    return stream;
-  } catch (e) {
-    showToast('ไม่สามารถเข้าถึงกล้องได้: ' + e.message, 'error');
-    return null;
+  if (!videoEl) return null;
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const msg = 'เบราว์เซอร์ไม่อนุญาตเปิดกล้อง (กรุณาเปิดเว็บผ่าน HTTPS หรือ localhost)';
+    showToast(msg, 'error', 6000);
+    return { error: msg };
   }
+
+  // Ensure mobile Safari inline autoplay compatibility
+  videoEl.setAttribute('playsinline', '');
+  videoEl.setAttribute('webkit-playsinline', '');
+  videoEl.setAttribute('autoplay', '');
+  videoEl.muted = true;
+  videoEl.setAttribute('muted', '');
+
+  const mobile = isMobileDevice();
+  const facing = state.facingMode || 'user';
+  const constraintAttempts = [
+    {
+      audio: false,
+      video: {
+        facingMode: { ideal: facing },
+        width: { ideal: mobile ? 640 : 1280 },
+        height: { ideal: mobile ? 480 : 720 }
+      }
+    },
+    { audio: false, video: { facingMode: facing } },
+    { audio: false, video: true }
+  ];
+
+  let stream = null;
+  let lastError = null;
+  for (const constraints of constraintAttempts) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      break;
+    } catch (e) {
+      lastError = e;
+      if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
+        break;
+      }
+    }
+  }
+
+  if (!stream) {
+    const msg = lastError?.name === 'NotAllowedError'
+      ? 'กรุณาอนุญาตสิทธิ์การใช้กล้องในเบราว์เซอร์ แล้วกดเปิดกล้องอีกครั้ง'
+      : `ไม่สามารถเข้าถึงกล้องได้: ${lastError?.message || 'ไม่พบอุปกรณ์กล้อง'}`;
+    showToast(msg, 'error', 5000);
+    return { error: msg };
+  }
+
+  videoEl.srcObject = stream;
+  if (videoEl.readyState < 1) {
+    await new Promise(r => {
+      const done = () => r();
+      videoEl.addEventListener('loadedmetadata', done, { once: true });
+      setTimeout(done, 2500);
+    });
+  }
+  try {
+    await videoEl.play();
+  } catch (playErr) {
+    console.warn('Autoplay error:', playErr);
+  }
+  if (onStart) onStart(stream);
+  return stream;
 }
 
 function stopCamera(stream) {
   if (stream) stream.getTracks().forEach(t => t.stop());
+}
+
+function getMinFaceSize(width, height) {
+  const minDim = Math.min(width || 640, height || 480);
+  return Math.max(55, Math.min(MIN_FACE_WIDTH, Math.round(minDim * 0.14)));
 }
 
 // ==========================================
@@ -682,47 +779,49 @@ function getLargestDetection(detections) {
 async function startAttendanceDetection() {
   const video = document.getElementById('video');
   const canvas = document.getElementById('overlay-canvas');
+  const loopId = ++state.attendanceLoopId;
 
-  state.detectionInterval = setInterval(async () => {
-    if (!video || video.paused || !state.modelsLoaded) return;
+  const runFrame = async () => {
+    if (loopId !== state.attendanceLoopId || !state.isCameraOn) return;
 
-    const detections = await faceapi
-      .detectAllFaces(video, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
-      .withFaceLandmarks()
-      .withFaceDescriptors();
+    try {
+      if (video && !video.paused && !video.ended && video.readyState >= 2 && video.videoWidth > 0 && state.modelsLoaded) {
+        const detections = await faceapi
+          .detectAllFaces(video, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.42 }))
+          .withFaceLandmarks()
+          .withFaceDescriptors();
 
-    const width = video.videoWidth || video.clientWidth;
-    const height = video.videoHeight || video.clientHeight;
-    if (!width || !height) return;
+        if (loopId !== state.attendanceLoopId || !state.isCameraOn) return;
 
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, width, height);
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        if (width && height) {
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+          }
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, width, height);
 
-    if (detections.length === 0) {
-      // Reset temporal consensus if no face detected for over 1.2s
-      if (Date.now() - state.verification.lastSeenTime > 1200) {
-        state.verification.studentId = null;
-        state.verification.consecutiveCount = 0;
-        document.getElementById('recognition-result').classList.add('hidden');
-      }
-      return;
-    }
+          if (detections.length === 0) {
+            // Reset temporal consensus if no face detected for over 1.2s
+            if (Date.now() - state.verification.lastSeenTime > 1200) {
+              state.verification.studentId = null;
+              state.verification.consecutiveCount = 0;
+              document.getElementById('recognition-result').classList.add('hidden');
+            }
+          } else {
+            state.verification.lastSeenTime = Date.now();
 
-    state.verification.lastSeenTime = Date.now();
+            // Focus strictly on the largest face in the camera frame
+            const detection = getLargestDetection(detections);
+            if (detection) {
+              const { x: rawX, y, width: w, height: h } = detection.detection.box;
+              const x = state.mirrorCamera ? (width - rawX - w) : rawX;
+              const minFace = getMinFaceSize(width, height);
 
-    // Focus strictly on the largest face in the camera frame
-    const detection = getLargestDetection(detections);
-    if (!detection) return;
-
-    const { x: rawX, y, width: w, height: h } = detection.detection.box;
-    const x = state.mirrorCamera ? (width - rawX - w) : rawX;
-
-    // Quality check 1: Minimum face resolution
-    const isTooSmall = w < MIN_FACE_WIDTH || h < MIN_FACE_HEIGHT;
+              // Quality check 1: Proportional minimum face resolution
+              const isTooSmall = w < minFace || h < minFace;
 
     // Quality check 2: Frontal face alignment
     const alignment = checkFaceAlignment(detection);
@@ -833,45 +932,59 @@ async function startAttendanceDetection() {
     ctx.lineTo(x, y + h - cornerLen);
     ctx.stroke();
 
-    // Floating Studio Biometric Pill Tag
-    ctx.font = '600 13px Prompt, sans-serif';
-    const textWidth = ctx.measureText(tagText).width;
-    const pillWidth = textWidth + (scoreText ? 92 : 26);
-    const pillHeight = 28;
-    const pillX = Math.max(8, x + (w - pillWidth) / 2);
-    const pillY = Math.max(34, y - 12);
+              // Floating Studio Biometric Pill Tag (clamped inside frame)
+              ctx.font = '600 13px Prompt, sans-serif';
+              const textWidth = ctx.measureText(tagText).width;
+              const pillWidth = textWidth + (scoreText ? 92 : 26);
+              const pillHeight = 28;
+              const pillX = Math.max(8, Math.min(width - pillWidth - 8, x + (w - pillWidth) / 2));
+              const pillY = Math.max(34, y - 12);
 
-    // Pill Background with Clean White Elevation
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-    ctx.beginPath();
-    if (ctx.roundRect) {
-      ctx.roundRect(pillX, pillY - pillHeight, pillWidth, pillHeight, 99);
-    } else {
-      ctx.rect(pillX, pillY - pillHeight, pillWidth, pillHeight);
+              // Pill Background with Clean White Elevation
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+              ctx.beginPath();
+              if (ctx.roundRect) {
+                ctx.roundRect(pillX, pillY - pillHeight, pillWidth, pillHeight, 99);
+              } else {
+                ctx.rect(pillX, pillY - pillHeight, pillWidth, pillHeight);
+              }
+              ctx.fill();
+              ctx.strokeStyle = primaryColor;
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+
+              // Status indicator dot
+              ctx.fillStyle = primaryColor;
+              ctx.beginPath();
+              ctx.arc(pillX + 11, pillY - pillHeight / 2, 3.5, 0, Math.PI * 2);
+              ctx.fill();
+
+              // Student Name / Tag text
+              ctx.fillStyle = '#0f172a';
+              ctx.font = '600 13px Prompt, sans-serif';
+              ctx.fillText(tagText, pillX + 22, pillY - 9);
+
+              // Confidence Percentage
+              if (scoreText) {
+                ctx.fillStyle = primaryColor;
+                ctx.font = '700 11px JetBrains Mono, monospace';
+                ctx.fillText(scoreText, pillX + textWidth + 28, pillY - 9);
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Attendance detection error:', err);
+    } finally {
+      if (loopId === state.attendanceLoopId && state.isCameraOn) {
+        const delay = isMobileDevice() ? 220 : 350;
+        state.detectionInterval = setTimeout(runFrame, delay);
+      }
     }
-    ctx.fill();
-    ctx.strokeStyle = primaryColor;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+  };
 
-    // Status indicator dot
-    ctx.fillStyle = primaryColor;
-    ctx.beginPath();
-    ctx.arc(pillX + 11, pillY - pillHeight / 2, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Student Name / Tag text
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '600 13px Prompt, sans-serif';
-    ctx.fillText(tagText, pillX + 22, pillY - 9);
-
-    // Confidence Percentage
-    if (scoreText) {
-      ctx.fillStyle = primaryColor;
-      ctx.font = '700 11px JetBrains Mono, monospace';
-      ctx.fillText(scoreText, pillX + textWidth + 28, pillY - 9);
-    }
-  }, 500);
+  runFrame();
 }
 
 function showRecognitionResult(student, distance) {
@@ -1020,11 +1133,9 @@ function updateCounters() {
 // ==========================================
 async function startRegCamera() {
   const video = document.getElementById('reg-video');
-  // Clear any stale interval first
-  clearInterval(state.regDetectionInterval);
-  state.regDetectionInterval = null;
-  const stream = await startCamera(video, (s) => { state.regCameraStream = s; });
-  if (!stream) return;
+  stopRegCamera();
+  const res = await startCamera(video, (s) => { state.regCameraStream = s; });
+  if (!res || res.error) return;
   state.isRegCameraOn = true;
   startRegDetection();
 }
@@ -1034,97 +1145,101 @@ function startRegDetection() {
   const canvas = document.getElementById('reg-overlay');
   const indicator = document.getElementById('face-detected-indicator');
   const captureBtn = document.getElementById('capture-btn');
+  const loopId = ++state.regLoopId;
 
-  clearInterval(state.regDetectionInterval);
-  state.regDetectionInterval = setInterval(async () => {
-    if (!video || video.readyState < 2 || !state.modelsLoaded) return;
+  const runRegFrame = async () => {
+    if (loopId !== state.regLoopId || !state.isRegCameraOn) return;
 
-    let detections = [];
     try {
-      detections = await faceapi
-        .detectAllFaces(video, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
-        .withFaceLandmarks();
-    } catch (err) {
-      console.warn('Face detection error:', err);
-      return;
-    }
+      if (video && !video.paused && !video.ended && video.readyState >= 2 && video.videoWidth > 0 && state.modelsLoaded) {
+        const detections = await faceapi
+          .detectAllFaces(video, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.42 }))
+          .withFaceLandmarks();
 
-    const width = video.videoWidth || video.clientWidth;
-    const height = video.videoHeight || video.clientHeight;
-    if (!width || !height) return;
+        if (loopId !== state.regLoopId || !state.isRegCameraOn) return;
 
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, width, height);
-
-    const detected = detections.length > 0;
-    state.faceDetected = detected;
-    if (captureBtn) {
-      captureBtn.disabled = !detected || state.capturedDescriptors.length >= 5;
-    }
-
-    if (detected) {
-      // Focus strictly on the largest face only
-      const d = getLargestDetection(detections);
-      if (d) {
-        const { x: rawX, y, width: w, height: h } = d.detection.box;
-        const x = state.mirrorCamera ? (width - rawX - w) : rawX;
-        const radius = 10;
-        const cornerLen = Math.min(22, w * 0.28);
-
-        const isTooSmall = w < MIN_FACE_WIDTH || h < MIN_FACE_HEIGHT;
-        const align = checkFaceAlignment(d);
-
-        let strokeColor = '#10b981'; // Green: ready to capture
-        if (isTooSmall) {
-          strokeColor = '#0284c7'; // Blue: too far
-          if (indicator) {
-            indicator.classList.remove('detected');
-            indicator.innerHTML = `
-              <span class="indicator-dot" style="background:#0284c7"></span>
-              <span>ขยับเข้าใกล้กล้องอีกนิด</span>`;
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        if (width && height) {
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
           }
-        } else if (!align.isFacingCamera) {
-          strokeColor = '#f59e0b'; // Amber: not facing
-          if (indicator) {
-            indicator.classList.remove('detected');
-            indicator.innerHTML = `
-              <span class="indicator-dot" style="background:#f59e0b"></span>
-              <span>กรุณามองตรงไปที่กล้อง</span>`;
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, width, height);
+
+          const detected = detections.length > 0;
+          state.faceDetected = detected;
+          if (captureBtn) {
+            captureBtn.disabled = !detected || state.capturedDescriptors.length >= 5;
           }
-        } else {
-          if (indicator) {
-            indicator.classList.add('detected');
-            indicator.innerHTML = `
-              <span class="indicator-dot"></span>
-              <span>ตรวจพบใบหน้าชัดเจน พร้อมถ่ายภาพ</span>`;
+
+          if (detected) {
+            const d = getLargestDetection(detections);
+            if (d) {
+              const { x: rawX, y, width: w, height: h } = d.detection.box;
+              const x = state.mirrorCamera ? (width - rawX - w) : rawX;
+              const radius = 10;
+              const cornerLen = Math.min(22, w * 0.28);
+
+              const minFace = getMinFaceSize(width, height);
+              const isTooSmall = w < minFace || h < minFace;
+              const align = checkFaceAlignment(d);
+
+              let strokeColor = '#10b981';
+              if (isTooSmall) {
+                strokeColor = '#0284c7';
+                if (indicator) {
+                  indicator.classList.remove('detected');
+                  indicator.innerHTML = `
+                    <span class="indicator-dot" style="background:#0284c7"></span>
+                    <span>ขยับเข้าใกล้กล้องอีกนิด</span>`;
+                }
+              } else if (!align.isFacingCamera) {
+                strokeColor = '#f59e0b';
+                if (indicator) {
+                  indicator.classList.remove('detected');
+                  indicator.innerHTML = `
+                    <span class="indicator-dot" style="background:#f59e0b"></span>
+                    <span>กรุณามองตรงไปที่กล้อง</span>`;
+                }
+              } else {
+                if (indicator) {
+                  indicator.classList.add('detected');
+                  indicator.innerHTML = `
+                    <span class="indicator-dot"></span>
+                    <span>ตรวจพบใบหน้าชัดเจน พร้อมถ่ายภาพ</span>`;
+                }
+              }
+
+              ctx.strokeStyle = strokeColor;
+              ctx.lineWidth = 3;
+
+              ctx.beginPath(); ctx.moveTo(x, y + cornerLen); ctx.arcTo(x, y, x + cornerLen, y, radius); ctx.lineTo(x + cornerLen, y); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(x + w - cornerLen, y); ctx.arcTo(x + w, y, x + w, y + cornerLen, radius); ctx.lineTo(x + w, y + cornerLen); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(x + w, y + h - cornerLen); ctx.arcTo(x + w, y + h, x + w - cornerLen, y + h, radius); ctx.lineTo(x + w - cornerLen, y + h); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(x + cornerLen, y + h); ctx.arcTo(x, y + h, x, y + h - cornerLen, radius); ctx.lineTo(x, y + h - cornerLen); ctx.stroke();
+            }
+          } else {
+            if (indicator) {
+              indicator.classList.remove('detected');
+              indicator.innerHTML = `
+                <span class="indicator-dot"></span>
+                <span>รอใบหน้าตรงหน้ากล้อง</span>`;
+            }
           }
         }
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 3;
-
-        // TL
-        ctx.beginPath(); ctx.moveTo(x, y + cornerLen); ctx.arcTo(x, y, x + cornerLen, y, radius); ctx.lineTo(x + cornerLen, y); ctx.stroke();
-        // TR
-        ctx.beginPath(); ctx.moveTo(x + w - cornerLen, y); ctx.arcTo(x + w, y, x + w, y + cornerLen, radius); ctx.lineTo(x + w, y + cornerLen); ctx.stroke();
-        // BR
-        ctx.beginPath(); ctx.moveTo(x + w, y + h - cornerLen); ctx.arcTo(x + w, y + h, x + w - cornerLen, y + h, radius); ctx.lineTo(x + w - cornerLen, y + h); ctx.stroke();
-        // BL
-        ctx.beginPath(); ctx.moveTo(x + cornerLen, y + h); ctx.arcTo(x, y + h, x, y + h - cornerLen, radius); ctx.lineTo(x, y + h - cornerLen); ctx.stroke();
       }
-    } else {
-      if (indicator) {
-        indicator.classList.remove('detected');
-        indicator.innerHTML = `
-          <span class="indicator-dot"></span>
-          <span>รอใบหน้าตรงหน้ากล้อง</span>`;
+    } catch (err) {
+      console.warn('Reg detection error:', err);
+    } finally {
+      if (loopId === state.regLoopId && state.isRegCameraOn) {
+        state.regDetectionInterval = setTimeout(runRegFrame, 250);
       }
     }
-  }, 300);
+  };
+
+  runRegFrame();
 }
 
 async function capturePhoto() {
@@ -1132,7 +1247,7 @@ async function capturePhoto() {
 
   const video = document.getElementById('reg-video');
   const detections = await faceapi
-    .detectAllFaces(video, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
+    .detectAllFaces(video, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.42 }))
     .withFaceLandmarks()
     .withFaceDescriptors();
 
@@ -1143,9 +1258,10 @@ async function capturePhoto() {
     return;
   }
 
-  // Quality check: Size
+  // Quality check: Proportional size
   const box = detection.detection.box;
-  if (box.width < MIN_FACE_WIDTH || box.height < MIN_FACE_HEIGHT) {
+  const minFace = getMinFaceSize(video.videoWidth, video.videoHeight);
+  if (box.width < minFace || box.height < minFace) {
     showToast('ใบหน้าอยู่ไกลเกินไป กรุณาขยับเข้าใกล้กล้องอีกนิด', 'warning');
     return;
   }
@@ -1698,14 +1814,15 @@ function switchPage(page) {
     p.classList.remove('active');
     p.classList.remove('hidden');
   });
-  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.querySelectorAll('.nav-item, .mobile-nav-item').forEach(n => {
+    n.classList.toggle('active', n.dataset.page === page);
+  });
 
   const targetPage = document.getElementById(`page-${page}`);
   if (targetPage) {
     targetPage.classList.remove('hidden');
     targetPage.classList.add('active');
   }
-  document.getElementById(`nav-${page}`)?.classList.add('active');
   state.currentPage = page;
 
   const titles = {
@@ -1750,18 +1867,33 @@ function switchPage(page) {
 
 async function startAttendanceCam() {
   const video = document.getElementById('video');
-  const stream = await startCamera(video, (s) => {
+  const res = await startCamera(video, (s) => {
     state.cameraStream = s;
     state.isCameraOn = true;
-    document.getElementById('camera-off-msg').classList.add('hidden');
-    document.getElementById('rec-dot').classList.remove('off');
-    document.getElementById('camera-status-text').textContent = 'กำลังสแกน';
+    document.getElementById('camera-off-msg')?.classList.add('hidden');
+    document.getElementById('rec-dot')?.classList.remove('off');
+    const statusText = document.getElementById('camera-status-text');
+    if (statusText) statusText.textContent = state.modelsLoaded ? 'กำลังสแกน' : 'กำลังโหลด AI...';
   });
-  if (stream) startAttendanceDetection();
+  if (res && !res.error) {
+    startAttendanceDetection();
+  } else {
+    state.isCameraOn = false;
+    const offMsg = document.getElementById('camera-off-msg');
+    if (offMsg) {
+      offMsg.classList.remove('hidden');
+      const p = offMsg.querySelector('p');
+      if (p && res?.error) p.textContent = res.error;
+    }
+    document.getElementById('rec-dot')?.classList.add('off');
+    const statusText = document.getElementById('camera-status-text');
+    if (statusText) statusText.textContent = 'กล้องไม่พร้อมใช้งาน';
+  }
 }
 
 function stopAttendanceCam() {
-  clearInterval(state.detectionInterval);
+  state.attendanceLoopId++;
+  clearTimeout(state.detectionInterval);
   state.detectionInterval = null;
   state.verification.studentId = null;
   state.verification.consecutiveCount = 0;
@@ -1773,7 +1905,8 @@ function stopAttendanceCam() {
 }
 
 function stopRegCamera() {
-  clearInterval(state.regDetectionInterval);
+  state.regLoopId++;
+  clearTimeout(state.regDetectionInterval);
   state.regDetectionInterval = null;
   stopCamera(state.regCameraStream);
   state.regCameraStream = null;
@@ -1792,6 +1925,27 @@ function toggleCamera() {
     document.getElementById('recognition-result').classList.add('hidden');
   } else {
     startAttendanceCam();
+  }
+}
+
+async function switchCameraFacing() {
+  state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
+  if (state.facingMode === 'environment') {
+    state.mirrorCamera = false;
+  } else if (localStorage.getItem('faceclass_mirror_camera') !== null) {
+    state.mirrorCamera = localStorage.getItem('faceclass_mirror_camera') === 'true';
+  } else {
+    state.mirrorCamera = isMobileDevice();
+  }
+  applyCameraMirror();
+  showToast(state.facingMode === 'user' ? 'เปลี่ยนเป็นกล้องหน้า' : 'เปลี่ยนเป็นกล้องหลัง', 'info', 1800);
+
+  if (state.currentPage === 'attendance' && state.isCameraOn) {
+    stopAttendanceCam();
+    setTimeout(() => startAttendanceCam(), 200);
+  } else if (state.currentPage === 'register' && state.isRegCameraOn) {
+    stopRegCamera();
+    setTimeout(() => startRegCamera(), 200);
   }
 }
 
@@ -1931,6 +2085,8 @@ async function handleSupabaseSetup() {
     document.getElementById('connection-text').textContent = 'Supabase เชื่อมต่อแล้ว';
     const dot = document.querySelector('.connection-dot');
     if (dot) dot.style.background = '#3ecf8e';
+    const mDot = document.getElementById('mobile-cloud-dot');
+    if (mDot) mDot.style.background = '#3ecf8e';
 
     await loadStudents();
     await loadTodayAttendance();
@@ -1949,6 +2105,8 @@ function handleDemoMode() {
   document.getElementById('connection-text').textContent = 'Demo (เครื่องนี้)';
   const dot = document.querySelector('.connection-dot');
   if (dot) dot.style.background = '#ffd740';
+  const mDot = document.getElementById('mobile-cloud-dot');
+  if (mDot) mDot.style.background = '#ffd740';
   showToast('ใช้โหมด Demo - ข้อมูลเก็บในเบราว์เซอร์นี้', 'info');
   loadStudents().then(() => {
     loadTodayAttendance().then(() => initApp());
@@ -1980,8 +2138,8 @@ function initApp() {
 // EVENT LISTENERS
 // ==========================================
 function setupEventListeners() {
-  // Navigation
-  document.querySelectorAll('.nav-item').forEach(btn => {
+  // Navigation (Desktop sidebar + Mobile bottom nav)
+  document.querySelectorAll('.nav-item, .mobile-nav-item').forEach(btn => {
     btn.addEventListener('click', () => switchPage(btn.dataset.page));
   });
 
@@ -1992,16 +2150,21 @@ function setupEventListeners() {
   document.getElementById('close-sql-modal-btn').addEventListener('click', hideSqlModal);
   document.getElementById('copy-sql-btn').addEventListener('click', copySqlToClipboard);
 
-  // Click connection badge in sidebar to re-open setup
+  // Click connection badge in sidebar or mobile topbar to re-open setup
   document.getElementById('connection-badge')?.addEventListener('click', () => {
     showSupabaseSetup();
   });
+  document.getElementById('mobile-connection-btn')?.addEventListener('click', () => {
+    showSupabaseSetup();
+  });
 
-  // Camera toggle and mirror
+  // Camera toggle, mirror, and front/back switch
   document.getElementById('toggle-camera-btn')?.addEventListener('click', toggleCamera);
   document.getElementById('start-camera-msg-btn')?.addEventListener('click', toggleCamera);
   document.getElementById('flip-camera-btn')?.addEventListener('click', toggleMirrorCamera);
   document.getElementById('reg-flip-camera-btn')?.addEventListener('click', toggleMirrorCamera);
+  document.getElementById('switch-facing-btn')?.addEventListener('click', switchCameraFacing);
+  document.getElementById('reg-switch-facing-btn')?.addEventListener('click', switchCameraFacing);
 
   // Register page
   document.getElementById('capture-btn').addEventListener('click', capturePhoto);
@@ -2092,6 +2255,12 @@ function setupEventListeners() {
 async function bootstrap() {
   setupEventListeners();
 
+  // Start loading AI models immediately in parallel so mobile doesn't wait
+  const modelsPromise = loadModels().catch(e => {
+    console.error('Failed to load AI models:', e);
+    showToast('ไม่สามารถโหลดโมเดล AI: ' + e.message, 'error', 8000);
+  });
+
   // Load students from JSON / storage first
   await loadStudents();
   initApp();
@@ -2105,6 +2274,8 @@ async function bootstrap() {
       if (connText) connText.textContent = 'Supabase เชื่อมต่อแล้ว';
       const dot = document.querySelector('.connection-dot');
       if (dot) dot.style.background = '#3ecf8e';
+      const mDot = document.getElementById('mobile-cloud-dot');
+      if (mDot) mDot.style.background = '#3ecf8e';
       await loadStudents();
       await loadTodayAttendance();
       updateCounters();
@@ -2114,13 +2285,7 @@ async function bootstrap() {
     showSupabaseSetup();
   }
 
-  // Load face-api models
-  try {
-    await loadModels();
-  } catch (e) {
-    console.error('Failed to load AI models:', e);
-    showToast('ไม่สามารถโหลดโมเดล AI: ' + e.message, 'error', 8000);
-  }
+  await modelsPromise;
 }
 
 // Wait for face-api to load then bootstrap
