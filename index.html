@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="th">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TAYTAE67676767</title>
+  <meta name="description"
+    content="ระบบเช็คชื่อนักเรียนด้วยการจดจำใบหน้าผ่านเว็บ รวดเร็ว แม่นยำ เชื่อมต่อ Supabase Cloud" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Prompt:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/png" href="logo.png" />
+
+  <!-- face-api.js (vladmandic fork - actively maintained) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+
+  <!-- Supabase JS Client SDK -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script type="module" src="supabase-config.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+
+<body>
+
+
+  <!-- ===== SUPABASE SETUP MODAL ===== -->
+  <div id="supabase-modal" class="modal-overlay hidden">
+    <div class="modal-box setup-modal">
+      <div class="modal-header">
+        <div class="modal-icon-badge">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+          </svg>
+        </div>
+        <h2>เชื่อมต่อ Supabase Cloud</h2>
+        <p>จัดเก็บข้อมูลนักเรียนและบันทึกเวลาเรียนแบบเรียลไทม์</p>
+      </div>
+      <div class="setup-form">
+        <div class="form-group">
+          <label for="sb-url">Project URL</label>
+          <div class="input-wrap">
+            <input type="text" id="sb-url" placeholder="https://xxxxxxxxxxxx.supabase.co" autocomplete="off" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="sb-anonKey">API Key (anon / public)</label>
+          <div class="input-wrap">
+            <input type="password" id="sb-anonKey" placeholder="sb_publishable_... หรือ eyJhbGciOi..."
+              autocomplete="off" />
+          </div>
+        </div>
+        <div class="setup-help">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 16v-4" />
+            <path d="M12 8h.01" />
+          </svg>
+          <div>
+            <p>คัดลอกได้จาก <strong>Project Settings → API</strong> ในแดชบอร์ด Supabase</p>
+          </div>
+        </div>
+        <div class="sql-help-box">
+          <button type="button" class="btn-text" id="view-sql-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+            <span>ดูคำสั่ง SQL สร้างตารางข้อมูล</span>
+          </button>
+        </div>
+        <div class="modal-actions-col">
+          <button class="btn-primary btn-full" id="save-supabase-btn">
+            <span>บันทึกและเชื่อมต่อระบบ</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M5 12h14M12 5l7 7-7 7" />
+            </svg>
+          </button>
+          <button class="btn-ghost btn-full" id="use-demo-btn">
+            ใช้โหมดออฟไลน์ (ทดลองใช้งานในเครื่องนี้)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== SQL PREVIEW MODAL ===== -->
+  <div id="sql-modal" class="modal-overlay hidden">
+    <div class="modal-box sql-modal-box">
+      <div class="modal-header-row">
+        <div>
+          <h2>SQL Schema สำหรับ Supabase</h2>
+          <p>คัดลอกไปวางที่ <strong>SQL Editor → New Query</strong> แล้วกด <strong>Run</strong></p>
+        </div>
+        <button class="btn-close-modal" id="close-sql-modal-btn" aria-label="ปิด">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div class="sql-code-container">
+        <pre><code id="sql-code-block"></code></pre>
+      </div>
+      <div class="modal-footer-row">
+        <button class="btn-primary" id="copy-sql-btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+          <span id="copy-sql-text">คัดลอกคำสั่ง SQL</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== MAIN APP ===== -->
+  <div id="app" class="app">
+
+    <!-- SIDEBAR -->
+    <!-- ===== SIDEBAR DOCK ===== -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-badge" title="FaceClass Studio">
+          <div class="brand-icon">
+            <img src="logo.png" alt="Logo" class="brand-logo-img" />
+          </div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-page="attendance" id="nav-attendance" title="เช็คชื่อเข้าเรียน">
+          <div class="nav-icon-wrap">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+              <polyline points="10 17 15 12 10 7" />
+              <line x1="15" y1="12" x2="3" y2="12" />
+            </svg>
+          </div>
+        </button>
+
+        <button class="nav-item" data-page="register" id="nav-register" title="ลงทะเบียนใบหน้า">
+          <div class="nav-icon-wrap">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="8.5" cy="7" r="4" />
+              <line x1="20" y1="8" x2="20" y2="14" />
+              <line x1="23" y1="11" x2="17" y2="11" />
+            </svg>
+          </div>
+        </button>
+
+        <button class="nav-item" data-page="students" id="nav-students" title="รายชื่อนักเรียน">
+          <div class="nav-icon-wrap">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+          </div>
+        </button>
+
+        <button class="nav-item" data-page="reports" id="nav-reports" title="ประวัติและรายงาน">
+          <div class="nav-icon-wrap">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="16" y1="13" x2="8" y2="13" />
+              <line x1="16" y1="17" x2="8" y2="17" />
+              <polyline points="10 9 9 9 8 9" />
+            </svg>
+          </div>
+        </button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-footer">
+        <div class="connection-card" id="connection-badge" title="สถานะคลาวด์: คลิกเพื่อตั้งค่าการเชื่อมต่อ">
+          <div class="connection-status-dot">
+            <span class="dot-ping"></span>
+            <span class="connection-dot"></span>
+          </div>
+          <span class="hidden" id="connection-text">เชื่อมต่อแล้ว</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+      <!-- TOP BAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="page-title-wrap">
+            <div class="page-breadcrumbs">Studio / <span id="breadcrumb-current">Attendance</span></div>
+            <h1 class="page-title" id="page-title">เช็คชื่อด้วยใบหน้า</h1>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="date-chip">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+            <span class="page-date" id="page-date"></span>
+          </div>
+
+          <div class="header-stat-group">
+            <div class="stat-pill total-pill">
+              <span class="stat-label">นักเรียน</span>
+              <span class="stat-num" id="total-students-count">0</span>
+            </div>
+            <div class="stat-pill present-pill">
+              <span class="stat-indicator-emerald"></span>
+              <span class="stat-label">เช็คชื่อแล้ว</span>
+              <span class="stat-num" id="today-present-count">0</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- PAGE: ATTENDANCE -->
+      <section class="page active" id="page-attendance">
+        <div class="attendance-layout">
+
+          <!-- Viewfinder Column -->
+          <div class="viewfinder-card">
+            <div class="viewfinder-header">
+              <div class="hud-status">
+                <span class="hud-beacon"></span>
+                <span class="hud-status-text" id="camera-status-text">กล้องพร้อมตรวจจับ</span>
+              </div>
+              <div class="hud-telemetry">
+                <span class="hud-chip">1080P • 30FPS</span>
+                <span class="hud-chip" id="rec-dot-wrap"><span class="rec-dot" id="rec-dot"></span>กล้องทำงาน</span>
+                <button class="btn-icon" id="flip-camera-btn" title="กลับด้านกล้อง / สลับซ้าย-ขวา">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M7 16V4m0 0L3 8m4-4l4 4m6 4v12m0 0l4-4m-4 4l-4-4" />
+                  </svg>
+                </button>
+                <button class="btn-icon" id="toggle-camera-btn" title="เปิด/ปิดกล้อง">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M23 7l-7 5 7 5V7z" />
+                    <rect x="1" y="5" width="15" height="14" rx="2" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="video-container" id="video-container">
+              <video id="video" autoplay muted playsinline></video>
+              <canvas id="overlay-canvas"></canvas>
+
+              <!-- Precision Optical Framing Reticle (Corners) -->
+              <div class="reticle-corner corner-tl"></div>
+              <div class="reticle-corner corner-tr"></div>
+              <div class="reticle-corner corner-bl"></div>
+              <div class="reticle-corner corner-br"></div>
+              <div class="reticle-center-cross"></div>
+
+              <!-- Camera Off Message -->
+              <div class="video-overlay-message hidden" id="camera-off-msg">
+                <div class="off-icon">
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path
+                      d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10M1 1l22 22" />
+                  </svg>
+                </div>
+                <h3>กล้องตรวจจับปิดอยู่</h3>
+                <p>เปิดกล้องเพื่อเริ่มการเช็คชื่อด้วยระบบตรวจจับใบหน้าอัตโนมัติ</p>
+                <button class="btn-primary btn-sm" id="start-camera-msg-btn">เปิดกล้องทำงาน</button>
+              </div>
+
+              <!-- Dynamic Island Style Notification Banner -->
+              <div class="recognition-result hidden" id="recognition-result">
+                <div class="result-avatar" id="result-avatar"></div>
+                <div class="result-info">
+                  <div class="result-name" id="result-name">สมชาย ใจดี</div>
+                  <div class="result-status" id="result-status">เช็คชื่อเข้าเรียนสำเร็จ</div>
+                </div>
+                <div class="result-actions" id="result-actions"></div>
+                <div class="result-badge-verified" id="result-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <path d="M20 6L9 17l-5-5" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <div class="viewfinder-footer">
+              <div class="viewfinder-hint">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 16v-4" />
+                  <path d="M12 8h.01" />
+                </svg>
+                <span>มองตรงเข้าหากล้อง ระบบโฟกัสเฉพาะใบหน้าที่ใกล้และใหญ่ที่สุดให้อัตโนมัติ</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Compact Recent 3 Check-ins Bar -->
+          <div class="recent-checkins-card" id="today-feed-card">
+            <div class="recent-checkins-header">
+              <div class="recent-title">
+                <span class="recent-pulse-dot"></span>
+                <span>เช็คชื่อล่าสุด (3 คนก่อนหน้า)</span>
+              </div>
+              <span class="recent-count-text" id="today-feed-count">เช็คชื่อแล้ว 0 คน</span>
+            </div>
+            <div class="recent-checkins-grid" id="today-list">
+              <div class="recent-empty" id="feed-empty">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+                <span>ยังไม่มีข้อมูลการเช็คชื่อล่าสุด</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- PAGE: REGISTER FACE -->
+      <section class="page" id="page-register">
+        <div class="register-studio-layout">
+
+          <!-- Registration Form Card -->
+          <div class="studio-card form-panel">
+            <div class="studio-card-header">
+              <div class="card-step-badge">ขั้นตอนที่ 1</div>
+              <h3>ข้อมูลนักเรียน</h3>
+              <p>กรอกข้อมูลระบุตัวตนก่อนถ่ายภาพสแกนใบหน้า</p>
+            </div>
+
+            <div class="studio-form-body">
+              <div class="form-group">
+                <label for="m64-student-picker">เลือกนักเรียน ม.6/4 <span
+                    class="badge-hint-tag">กดเลือกเพื่อลงทะเบียนได้เลย</span></label>
+                <div class="input-wrap">
+                  <select id="m64-student-picker" class="form-select">
+                    <option value="">-- เลือกรายชื่อนักเรียน ม.6/4 --</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="student-name">ชื่อ-นามสกุล <span class="required">*</span></label>
+                <div class="input-wrap">
+                  <input type="text" id="student-name" placeholder="เช่น นายณฐรัช โฆสะกิตติกุล" />
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="student-id">รหัสนักเรียน <span class="required">*</span></label>
+                  <div class="input-wrap">
+                    <input type="text" id="student-id" placeholder="เช่น 65010024" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="student-class">ห้อง / ชั้นเรียน</label>
+                  <div class="input-wrap">
+                    <input type="text" id="student-class" placeholder="เช่น ม.5/1" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="studio-filmstrip-section">
+                <div class="filmstrip-header">
+                  <div>
+                    <label>ชุดภาพถ่ายใบหน้า (Contact Sheet)</label>
+                    <p>ต้องการอย่างน้อย <strong>3 ภาพ</strong> (ถ่ายในมุมหรือองศาต่างกันเล็กน้อย)</p>
+                  </div>
+                  <span class="capture-counter-pill" id="capture-count">0 / 5 ภาพ</span>
+                </div>
+
+                <div class="capture-thumbnails-grid" id="capture-thumbnails">
+                  <div class="thumb-slot"><span class="slot-idx">#1</span></div>
+                  <div class="thumb-slot"><span class="slot-idx">#2</span></div>
+                  <div class="thumb-slot"><span class="slot-idx">#3</span></div>
+                  <div class="thumb-slot"><span class="slot-idx">#4</span></div>
+                  <div class="thumb-slot"><span class="slot-idx">#5</span></div>
+                </div>
+              </div>
+
+              <div class="form-actions-row">
+                <button class="btn-primary btn-full" id="save-student-btn" disabled>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                    <polyline points="17 21 17 13 7 13 7 21" />
+                    <polyline points="7 3 7 8 15 8" />
+                  </svg>
+                  <span>บันทึกนักเรียนลงฐานข้อมูล</span>
+                </button>
+                <button class="btn-secondary" id="clear-register-btn" title="ล้างฟอร์ม">ล้างข้อมูล</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Registration Viewfinder Card -->
+          <div class="studio-card viewfinder-panel">
+            <div class="studio-card-header">
+              <div class="card-step-badge">ขั้นตอนที่ 2</div>
+              <h3>กล้องถ่ายภาพใบหน้า</h3>
+              <div class="hud-status" id="reg-indicators">
+                <div class="face-indicator" id="face-detected-indicator">
+                  <span class="indicator-dot"></span>
+                  <span>รอใบหน้าตรงหน้ากล้อง</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="video-container reg-video">
+              <video id="reg-video" autoplay muted playsinline></video>
+              <canvas id="reg-overlay"></canvas>
+
+              <!-- Studio Biometric Oval Guide -->
+              <div class="biometric-oval-guide">
+                <div class="guide-corner top-left"></div>
+                <div class="guide-corner top-right"></div>
+                <div class="guide-corner bottom-left"></div>
+                <div class="guide-corner bottom-right"></div>
+              </div>
+            </div>
+
+            <div class="reg-camera-controls">
+              <button class="btn-shutter" id="capture-btn" disabled title="กดถ่ายภาพเมื่อพบใบหน้า">
+                <div class="shutter-inner">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                </div>
+                <span class="shutter-label">ถ่ายภาพ</span>
+              </button>
+
+              <button class="btn-secondary btn-sm" id="reg-flip-camera-btn" title="กลับด้านกล้อง / สลับซ้าย-ขวา">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M7 16V4m0 0L3 8m4-4l4 4m6 4v12m0 0l4-4m-4 4l-4-4" />
+                </svg>
+                <span>กลับด้านกล้อง</span>
+              </button>
+              <button class="btn-secondary btn-sm" id="reg-clear-photos-btn">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                </svg>
+                <span>ล้างภาพถ่าย</span>
+              </button>
+            </div>
+
+            <div class="reg-tips-bar">
+              <div class="tip-pill">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 16v-4" />
+                  <path d="M12 8h.01" />
+                </svg>
+                <span>คำแนะนำ: ใบหน้าอยู่กึ่งกลางภาพ, ถอดแว่นกันแดด/หน้ากาก, แสงสว่างพอดี</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- PAGE: STUDENTS -->
+      <section class="page" id="page-students">
+        <div class="directory-layout">
+          <!-- Toolbar -->
+          <div class="directory-toolbar">
+            <div class="search-input-box">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8" />
+                <path d="M21 21l-4.35-4.35" />
+              </svg>
+              <input type="text" id="student-search" placeholder="ค้นหาตามชื่อ, เลขที่, หรือรหัสนักเรียน..." />
+              <span class="shortcut-badge">⌘K</span>
+            </div>
+
+            <div class="directory-toolbar-right">
+              <div class="class-summary-badge">
+                <span class="badge-dot-live"></span>
+                <span class="class-title-text">ห้อง ม.6/4</span>
+                <span class="class-count-sep">•</span>
+                <span id="class-registered-stats">23 คน</span>
+              </div>
+              <button class="btn-primary" id="add-student-quick-btn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                <span>ลงทะเบียนเพิ่ม</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Directory Cards Grid -->
+          <div class="students-grid" id="students-grid">
+            <div class="empty-state">
+              <div class="empty-graphic">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+              </div>
+              <h3>ยังไม่มีข้อมูลนักเรียน</h3>
+              <p>เริ่มต้นสร้างรายชื่อนักเรียนโดยการกดที่ปุ่ม "ลงทะเบียนเพิ่ม"</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE: REPORTS -->
+      <section class="page" id="page-reports">
+        <div class="reports-layout">
+
+          <!-- Top Filter Bar -->
+          <div class="reports-toolbar">
+            <div class="date-picker-wrap">
+              <label for="report-date">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                  <line x1="16" y1="2" x2="16" y2="6" />
+                  <line x1="8" y1="2" x2="8" y2="6" />
+                  <line x1="3" y1="10" x2="21" y2="10" />
+                </svg>
+                <span>เลือกวันที่รายงาน</span>
+              </label>
+              <input type="date" id="report-date" />
+            </div>
+
+            <div class="reports-toolbar-actions">
+              <button class="btn-secondary" id="export-csv-btn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>ส่งออกข้อมูล CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- KPI Metric Cards -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-meta">
+                <span class="kpi-label">มาเรียนตรงเวลา</span>
+                <span class="kpi-tag emerald">Present</span>
+              </div>
+              <div class="kpi-number text-emerald" id="rstat-present">0</div>
+              <div class="kpi-caption">เช็คชื่อผ่านใบหน้าเรียบร้อย</div>
+            </div>
+
+            <div class="kpi-card">
+              <div class="kpi-meta">
+                <span class="kpi-label">ลาเรียน (มีหมายเหตุ)</span>
+                <span class="kpi-tag amber">Leave</span>
+              </div>
+              <div class="kpi-number text-amber" id="rstat-leave">0</div>
+              <div class="kpi-caption">ลาป่วย, ลากิจ, มีใบรับรอง</div>
+            </div>
+
+            <div class="kpi-card">
+              <div class="kpi-meta">
+                <span class="kpi-label">ยังไม่พบตัวตน / ขาด</span>
+                <span class="kpi-tag rose">Absent</span>
+              </div>
+              <div class="kpi-number text-rose" id="rstat-absent">0</div>
+              <div class="kpi-caption">ยังไม่ปรากฏหน้ากล้องวันนี้</div>
+            </div>
+
+            <div class="kpi-card">
+              <div class="kpi-meta">
+                <span class="kpi-label">อัตราการเข้าเรียน</span>
+                <span class="kpi-tag slate">Rate</span>
+              </div>
+              <div class="kpi-number text-indigo" id="rstat-rate">0%</div>
+              <div class="kpi-caption">คำนวณจากนักเรียนที่มาเรียน</div>
+            </div>
+          </div>
+
+          <!-- Data Ledger Table -->
+          <div class="table-card">
+            <div class="table-header">
+              <h3>ตารางบัญชีรายชื่อประจำวัน</h3>
+              <span class="table-subtitle">ข้อมูลอัปเดตตรงจากฐานข้อมูล Supabase</span>
+            </div>
+            <div class="table-scroll-wrap">
+              <table class="report-table" id="report-table">
+                <thead>
+                  <tr>
+                    <th>รหัสนักเรียน</th>
+                    <th>ชื่อ - นามสกุล</th>
+                    <th>ห้อง / ชั้น</th>
+                    <th>เวลาที่เข้าเรียน</th>
+                    <th>สถานะการเช็คชื่อ</th>
+                    <th>หมายเหตุ</th>
+                    <th style="text-align:center;">การจัดการ</th>
+                  </tr>
+                </thead>
+                <tbody id="report-tbody"></tbody>
+              </table>
+              <div class="empty-state hidden" id="report-empty">
+                <div class="empty-graphic">
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                  </svg>
+                </div>
+                <h4>ไม่มีข้อมูลในวันที่เลือก</h4>
+                <p>เลือกวันที่อื่น หรือรอให้นักเรียนเช็คชื่อผ่านหน้ากล้อง</p>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- TOAST NOTIFICATIONS -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- CONFIRM DIALOG -->
+  <div id="confirm-modal" class="modal-overlay hidden">
+    <div class="modal-box confirm-box">
+      <div class="confirm-icon-badge" id="confirm-icon">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10" />
+          <line x1="12" y1="8" x2="12" y2="12" />
+          <line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+      </div>
+      <h3 id="confirm-title">ยืนยันการดำเนินการ</h3>
+      <p id="confirm-message">คุณต้องการดำเนินการนี้หรือไม่?</p>
+      <div class="confirm-actions-row">
+        <button class="btn-secondary" id="confirm-cancel">ยกเลิก</button>
+        <button class="btn-danger" id="confirm-ok">ยืนยันการลบ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MANUAL CHECK-IN & NOTE MODAL -->
+  <div id="manual-checkin-modal" class="modal-overlay hidden">
+    <div class="modal-box checkin-modal-box">
+      <div class="modal-header-row">
+        <div>
+          <h2 id="modal-checkin-title">เช็คชื่อนักเรียน</h2>
+          <p id="modal-checkin-subtitle">บันทึกเวลาเรียนและหมายเหตุสำหรับวันที่เลือก</p>
+        </div>
+        <button class="btn-close-modal" id="close-checkin-modal-btn" aria-label="ปิด">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body-form">
+        <!-- Student Info Chip -->
+        <div class="checkin-student-chip">
+          <div class="checkin-avatar" id="modal-checkin-avatar"></div>
+          <div class="checkin-student-info">
+            <div class="checkin-student-name" id="modal-checkin-name"></div>
+            <div class="checkin-student-meta" id="modal-checkin-meta"></div>
+          </div>
+        </div>
+
+        <!-- Time Input -->
+        <div class="form-group">
+          <label for="modal-checkin-time">เวลาที่เข้าเรียน / บันทึก <span class="required">*</span></label>
+          <div class="input-wrap">
+            <input type="text" id="modal-checkin-time" placeholder="เช่น 08:15:00" />
+          </div>
+        </div>
+
+        <!-- Note / Remark Input -->
+        <div class="form-group">
+          <label for="modal-checkin-note">เขียนหมายเหตุ (ไม่บังคับ)</label>
+          <div class="input-wrap">
+            <input type="text" id="modal-checkin-note" placeholder="เช่น มาสาย, ลาป่วย, ลากิจ, ช่วยงานโรงเรียน" />
+          </div>
+          <!-- Quick Suggestion Tags -->
+          <div class="quick-tags-row">
+            <button type="button" class="quick-tag-btn" onclick="setQuickTag('มาสาย')">มาสาย</button>
+            <button type="button" class="quick-tag-btn" onclick="setQuickTag('ลาป่วย')">ลาป่วย</button>
+            <button type="button" class="quick-tag-btn" onclick="setQuickTag('ลากิจ')">ลากิจ</button>
+            <button type="button" class="quick-tag-btn"
+              onclick="setQuickTag('ช่วยงานโรงเรียน')">ช่วยงานโรงเรียน</button>
+            <button type="button" class="quick-tag-btn"
+              onclick="setQuickTag('มีใบรับรองแพทย์')">มีใบรับรองแพทย์</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions-row">
+        <button type="button" class="btn-secondary" id="cancel-checkin-modal-btn">ยกเลิก</button>
+        <button type="button" class="btn-primary" id="save-manual-checkin-btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20 6L9 17l-5-5" />
+          </svg>
+          <span id="save-checkin-btn-text">บันทึกข้อมูล</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+</body>
+
+</html>
