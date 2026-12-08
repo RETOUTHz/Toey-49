@@ -235,18 +235,24 @@
           <!-- Mini Subject Pill Bar -->
           <div class="subject-compact-bar" id="period-selector-card">
             <div class="subject-select-group">
-              <span class="subject-label">วิชา</span>
-              <div class="subject-picker-trigger">
-                <span class="subject-picker-text" id="att-subject-display">กำลังโหลด...</span>
-                <svg class="subject-picker-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"
-                  stroke="currentColor" stroke-width="2.5">
-                  <polyline points="6 9 12 15 18 9" />
+              <span class="subject-label">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
                 </svg>
-                <select id="attendance-subject-select" class="subject-select-overlay"
-                  aria-label="เลือกรายวิชา"></select>
-              </div>
+                <span>วิชา</span>
+              </span>
+              <select id="attendance-subject-select" class="subject-select-compact" aria-label="เลือกรายวิชา"></select>
               <button type="button" class="btn-auto-reset hidden" id="reset-auto-period-btn"
-                title="กลับเป็นวิชาตามตารางตอนนี้">อัตโนมัติ</button>
+                title="กลับเป็นวิชาตามตารางตอนนี้">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="1 4 1 10 7 10" />
+                  <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+                </svg>
+                <span>อัตโนมัติ</span>
+              </button>
             </div>
             <span class="period-punctuality-pill ontime" id="att-punctuality-pill">ตรงเวลา</span>
           </div>

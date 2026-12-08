@@ -822,11 +822,6 @@ function populateAttendancePeriodControls() {
     subjectSelect.value = state.activeSubject;
   }
 
-  const displayEl = document.getElementById('att-subject-display');
-  if (displayEl) {
-    displayEl.textContent = state.activeSubject || subjectSelect?.value || 'เลือกวิชา';
-  }
-
   updatePeriodPunctualityBanner();
 }
 
