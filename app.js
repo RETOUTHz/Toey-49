@@ -32,6 +32,12 @@ const state = {
   facingMode: 'user',
   recognitionCooldown: {},  // prevent double-recording
   todayKey: '',
+  activePeriodId: null,
+  activePeriod: null,
+  activeSubject: '',
+  manualPeriodOverride: false,
+  autoAbsentDone: {},
+  periodTimerInterval: null,
   modelsLoaded: false,
   mirrorCamera: localStorage.getItem('faceclass_mirror_camera') !== null
     ? localStorage.getItem('faceclass_mirror_camera') === 'true'
@@ -55,8 +61,182 @@ function formatTime(date = new Date()) {
   return date.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function getCurrentTimeHMS(date = new Date()) {
+  const h = String(date.getHours()).padStart(2, '0');
+  const m = String(date.getMinutes()).padStart(2, '0');
+  const s = String(date.getSeconds()).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
 function formatDate(date = new Date()) {
   return date.toLocaleDateString('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+}
+
+// ==========================================
+// CLASS TIMETABLE & PERIOD PUNCTUALITY RULES
+// ==========================================
+const THAI_DAYS = ['วันอาทิตย์', 'วันจันทร์', 'วันอังคาร', 'วันพุธ', 'วันพฤหัสบดี', 'วันศุกร์', 'วันเสาร์'];
+
+const WEEKLY_TIMETABLE = {
+  1: [ // จันทร์
+    { id: 'ethics', periodLabel: 'จริยะ', start: '08:00', end: '08:20', subject: 'จริยะ', teacher: 'ครูประจำชั้น' },
+    { id: 'p1_2', periodLabel: 'คาบ 1-2', start: '08:20', end: '10:00', subject: 'ความหลากหลายทางชีวภาพ', teacher: 'ม.ชยพล' },
+    { id: 'p3', periodLabel: 'คาบ 3', start: '10:20', end: '11:10', subject: 'คณิตศาสตร์ประยุกต์ 6', teacher: 'มิสฉวีวรรณ' },
+    { id: 'p4', periodLabel: 'คาบ 4', start: '11:10', end: '12:00', subject: 'แนะแนว ม.6', teacher: 'มิสภิญญานันท์' },
+    { id: 'p5', periodLabel: 'คาบ 5', start: '12:50', end: '13:40', subject: 'ภาษาอังกฤษเชิงวิชาการ 6', teacher: 'Mr.Mark' },
+    { id: 'p6', periodLabel: 'คาบ 6', start: '13:40', end: '14:30', subject: 'คณิตศาสตร์สำหรับวิศวกรรมศาสตร์', teacher: 'มิสฉวีวรรณ' },
+    { id: 'p7', periodLabel: 'คาบ 7', start: '14:50', end: '15:40', subject: 'คณิตศาสตร์พื้นฐาน 6', teacher: 'มิสนัยนา' },
+    { id: 'p8', periodLabel: 'คาบ 8', start: '15:40', end: '16:30', subject: 'เรียนเสริม', teacher: 'มิสวันเพ็ญ' }
+  ],
+  2: [ // อังคาร
+    { id: 'ethics', periodLabel: 'จริยะ', start: '08:00', end: '08:20', subject: 'จริยะ', teacher: 'ครูประจำชั้น' },
+    { id: 'p1_2', periodLabel: 'คาบ 1-2', start: '08:20', end: '10:00', subject: 'โครงงานเทคโนโลยี', teacher: 'มิสวันเพ็ญ' },
+    { id: 'p3', periodLabel: 'คาบ 3', start: '10:20', end: '11:10', subject: 'ภาษาอังกฤษพื้นฐาน 6', teacher: 'ม.พลวิชญ์' },
+    { id: 'p4', periodLabel: 'คาบ 4', start: '11:10', end: '12:00', subject: 'กฎหมายเบื้องต้น', teacher: 'ม.ก่อเกียรติ' },
+    { id: 'p5_6', periodLabel: 'คาบ 5-6', start: '12:50', end: '14:30', subject: 'กิจกรรมชุมนุม/รด', teacher: '' },
+    { id: 'p7', periodLabel: 'คาบ 7', start: '14:50', end: '15:40', subject: 'กิจกรรมชุมนุม/รด', teacher: '' },
+    { id: 'p8', periodLabel: 'คาบ 8', start: '15:40', end: '16:30', subject: 'เรียนเสริม', teacher: 'มิสนัยนา' }
+  ],
+  3: [ // พุธ
+    { id: 'ethics', periodLabel: 'จริยะ', start: '08:00', end: '08:20', subject: 'จริยะ', teacher: 'ครูประจำชั้น' },
+    { id: 'p1', periodLabel: 'คาบ 1', start: '08:20', end: '09:10', subject: 'คณิตศาสตร์ประยุกต์ 6', teacher: 'มิสฉวีวรรณ' },
+    { id: 'p2', periodLabel: 'คาบ 2', start: '09:10', end: '10:00', subject: 'สุขศึกษาและพลศึกษา 6', teacher: 'ม.นิทัศน์+มิสชนินาถ' },
+    { id: 'p3', periodLabel: 'คาบ 3', start: '10:20', end: '11:10', subject: 'ภาษาและวัฒนธรรมไทย 2', teacher: 'มิสลภัสรดา' },
+    { id: 'p4', periodLabel: 'คาบ 4', start: '11:10', end: '12:00', subject: 'วิทยาศาสตร์โลกและอวกาศ', teacher: 'ม.วรท' },
+    { id: 'p5_6', periodLabel: 'คาบ 5-6', start: '12:50', end: '14:30', subject: 'โครงงานเทคโนโลยี', teacher: 'มิสวันเพ็ญ' },
+    { id: 'p7', periodLabel: 'คาบ 7', start: '14:50', end: '15:40', subject: 'ฟิสิกส์ 5', teacher: 'ม.เอกสิทธิ์' },
+    { id: 'p8', periodLabel: 'คาบ 8', start: '15:40', end: '16:30', subject: 'เรียนเสริม', teacher: 'ม.เอกสิทธิ์' }
+  ],
+  4: [ // พฤหัส
+    { id: 'ethics', periodLabel: 'จริยะ', start: '08:00', end: '08:20', subject: 'จริยะ', teacher: 'ครูประจำชั้น' },
+    { id: 'p1', periodLabel: 'คาบ 1', start: '08:20', end: '09:10', subject: 'ฟิสิกส์ 5', teacher: 'ม.เอกสิทธิ์' },
+    { id: 'p2', periodLabel: 'คาบ 2', start: '09:10', end: '10:00', subject: 'วิทยาศาสตร์โลกและอวกาศ', teacher: 'ม.วรท' },
+    { id: 'p3', periodLabel: 'คาบ 3', start: '10:20', end: '11:10', subject: 'การเมืองการปกครอง', teacher: 'ม.ณัฐวุฒิ' },
+    { id: 'p4', periodLabel: 'คาบ 4', start: '11:10', end: '12:00', subject: 'คณิตศาสตร์ประยุกต์ 6', teacher: 'มิสฉวีวรรณ' },
+    { id: 'p5_6', periodLabel: 'คาบ 5-6', start: '12:50', end: '14:30', subject: 'เคมี 5', teacher: 'มิสริญญรัตน์' },
+    { id: 'p7', periodLabel: 'คาบ 7', start: '14:50', end: '15:40', subject: 'ภาษาอังกฤษพื้นฐาน 6', teacher: 'ม.พลวิชญ์' },
+    { id: 'p8', periodLabel: 'คาบ 8', start: '15:40', end: '16:30', subject: 'เรียนเสริม', teacher: 'มิสฉวีวรรณ' }
+  ],
+  5: [ // ศุกร์
+    { id: 'ethics', periodLabel: 'จริยะ', start: '08:00', end: '08:20', subject: 'จริยะ', teacher: 'ครูประจำชั้น' },
+    { id: 'p1', periodLabel: 'คาบ 1', start: '08:20', end: '09:10', subject: 'ภาษาอังกฤษพื้นฐาน 6', teacher: 'ม.พลวิชญ์' },
+    { id: 'p2', periodLabel: 'คาบ 2', start: '09:10', end: '10:00', subject: 'คณิตศาสตร์สำหรับวิศวกรรมศาสตร์', teacher: 'มิสฉวีวรรณ' },
+    { id: 'p3', periodLabel: 'คาบ 3', start: '10:20', end: '11:10', subject: 'การเมืองการปกครอง', teacher: 'ม.ณัฐวุฒิ' },
+    { id: 'p4', periodLabel: 'คาบ 4', start: '11:10', end: '12:00', subject: 'คณิตศาสตร์พื้นฐาน 6', teacher: 'มิสนัยนา' },
+    { id: 'p5', periodLabel: 'คาบ 5', start: '12:50', end: '13:40', subject: 'กฎหมายเบื้องต้น', teacher: 'ม.ก่อเกียรติ' },
+    { id: 'p6', periodLabel: 'คาบ 6', start: '13:40', end: '14:30', subject: 'ภาษาและวัฒนธรรมไทย 2', teacher: 'มิสลภัสรดา' },
+    { id: 'p7', periodLabel: 'คาบ 7', start: '14:50', end: '15:40', subject: 'ภาษาอังกฤษเชิงวิชาการ 6', teacher: 'Mr.Mark' }
+  ]
+};
+
+const FALLBACK_DAY_SLOTS = [
+  { id: 'ethics', periodLabel: 'จริยะ', start: '08:00', end: '08:20', subject: 'จริยะ', teacher: 'ครูประจำชั้น' },
+  { id: 'p1', periodLabel: 'คาบ 1', start: '08:20', end: '09:10', subject: 'คาบ 1 (นอกตาราง)', teacher: '' },
+  { id: 'p2', periodLabel: 'คาบ 2', start: '09:10', end: '10:00', subject: 'คาบ 2 (นอกตาราง)', teacher: '' },
+  { id: 'p3', periodLabel: 'คาบ 3', start: '10:20', end: '11:10', subject: 'คาบ 3 (นอกตาราง)', teacher: '' },
+  { id: 'p4', periodLabel: 'คาบ 4', start: '11:10', end: '12:00', subject: 'คาบ 4 (นอกตาราง)', teacher: '' },
+  { id: 'p5', periodLabel: 'คาบ 5', start: '12:50', end: '13:40', subject: 'คาบ 5 (นอกตาราง)', teacher: '' },
+  { id: 'p6', periodLabel: 'คาบ 6', start: '13:40', end: '14:30', subject: 'คาบ 6 (นอกตาราง)', teacher: '' },
+  { id: 'p7', periodLabel: 'คาบ 7', start: '14:50', end: '15:40', subject: 'คาบ 7 (นอกตาราง)', teacher: '' },
+  { id: 'p8', periodLabel: 'คาบ 8', start: '15:40', end: '16:30', subject: 'คาบ 8 (นอกตาราง)', teacher: '' }
+];
+
+const ALL_TIMETABLE_SUBJECTS = (() => {
+  const seen = new Map();
+  Object.values(WEEKLY_TIMETABLE).forEach(slots => {
+    slots.forEach(slot => {
+      if (slot.subject && !seen.has(slot.subject)) {
+        seen.set(slot.subject, { subject: slot.subject, teacher: slot.teacher || '' });
+      }
+    });
+  });
+  return Array.from(seen.values());
+})();
+
+function timeToMinutes(hhmm) {
+  const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function timeToSeconds(timeStr) {
+  const parts = String(timeStr || '00:00:00').split(':').map(Number);
+  return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
+}
+
+function addMinutesToHHMM(hhmm, addMin) {
+  const total = timeToMinutes(hhmm) + addMin;
+  const h = String(Math.floor(total / 60) % 24).padStart(2, '0');
+  const m = String(total % 60).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+function getDayOfWeekFromKey(dateKey) {
+  if (!dateKey) return new Date().getDay();
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1).getDay();
+}
+
+function getScheduleForDate(dateKey) {
+  const day = getDayOfWeekFromKey(dateKey);
+  return WEEKLY_TIMETABLE[day] || FALLBACK_DAY_SLOTS;
+}
+
+function detectCurrentScheduleSlot(date = new Date()) {
+  const day = date.getDay();
+  const slots = WEEKLY_TIMETABLE[day] || FALLBACK_DAY_SLOTS;
+  const nowMin = date.getHours() * 60 + date.getMinutes();
+
+  // 1. Currently inside a scheduled period
+  const exact = slots.find(s => nowMin >= timeToMinutes(s.start) && nowMin < timeToMinutes(s.end));
+  if (exact) return exact;
+
+  // 2. Currently before school or during a break -> select upcoming period
+  const upcoming = slots.find(s => nowMin < timeToMinutes(s.start));
+  if (upcoming) return upcoming;
+
+  // 3. After school -> select last period of the day
+  return slots[slots.length - 1];
+}
+
+function getStorageDateKey(dateKey, periodId) {
+  return periodId ? `${dateKey}__${periodId}` : dateKey;
+}
+
+const LEGACY_DEFAULT_SUBJECT = 'จริยะ';
+
+function parseEthicsLegacyKey(storageDateKey) {
+  const suffix = `__${LEGACY_DEFAULT_SUBJECT}`;
+  if (typeof storageDateKey === 'string' && storageDateKey.endsWith(suffix)) {
+    return { isEthics: true, baseDateKey: storageDateKey.slice(0, -suffix.length) };
+  }
+  return { isEthics: false, baseDateKey: storageDateKey };
+}
+
+function evaluatePunctuality(periodObj, timeStr) {
+  if (!periodObj || !periodObj.start) {
+    return { status: 'present', elapsedSec: 0, lateMinutes: 0 };
+  }
+  const startSec = timeToSeconds(periodObj.start);
+  const checkSec = timeToSeconds(timeStr);
+  const elapsedSec = checkSec - startSec;
+
+  if (elapsedSec <= 5 * 60) {
+    return { status: 'present', elapsedSec, lateMinutes: 0 };
+  }
+  if (elapsedSec <= 10 * 60) {
+    return { status: 'late', elapsedSec, lateMinutes: Math.max(1, Math.ceil(elapsedSec / 60)) };
+  }
+  return { status: 'absent', elapsedSec, lateMinutes: Math.ceil(elapsedSec / 60) };
+}
+
+function isPeriodAutoAbsentReached(dateKey, periodObj) {
+  if (!periodObj || !periodObj.start) return false;
+  const todayKey = getTodayKey();
+  if (dateKey < todayKey) return true;
+  if (dateKey > todayKey) return false;
+  const nowSec = timeToSeconds(getCurrentTimeHMS(new Date()));
+  const startSec = timeToSeconds(periodObj.start);
+  return (nowSec - startSec) > 10 * 60;
 }
 
 function initials(name) {
@@ -120,7 +300,34 @@ function showConfirm(title, message) {
 // ==========================================
 const LS_STUDENTS = 'faceclass_students';
 const LS_ATTENDANCE = 'faceclass_attendance';
+const LS_ATT_META = 'faceclass_attendance_meta';
 const LS_STUDENT_PHOTOS = 'faceclass_student_photos';
+
+function lsGetAttMeta(storageDateKey) {
+  try {
+    const all = JSON.parse(localStorage.getItem(LS_ATT_META)) || {};
+    return all[storageDateKey] || {};
+  } catch { return {}; }
+}
+
+function lsSaveAttMeta(storageDateKey, studentId, meta) {
+  try {
+    const all = JSON.parse(localStorage.getItem(LS_ATT_META)) || {};
+    if (!all[storageDateKey]) all[storageDateKey] = {};
+    all[storageDateKey][studentId] = meta;
+    localStorage.setItem(LS_ATT_META, JSON.stringify(all));
+  } catch (e) { console.warn('lsSaveAttMeta:', e); }
+}
+
+function lsDeleteAttMeta(storageDateKey, studentId) {
+  try {
+    const all = JSON.parse(localStorage.getItem(LS_ATT_META)) || {};
+    if (all[storageDateKey] && all[storageDateKey][studentId]) {
+      delete all[storageDateKey][studentId];
+      localStorage.setItem(LS_ATT_META, JSON.stringify(all));
+    }
+  } catch {}
+}
 
 function lsGetStudentPhotosCache() {
   try { return JSON.parse(localStorage.getItem(LS_STUDENT_PHOTOS)) || {}; } catch { return {}; }
@@ -155,7 +362,25 @@ function lsSaveStudents(students) {
 function lsGetAttendance(dateKey) {
   try {
     const all = JSON.parse(localStorage.getItem(LS_ATTENDANCE)) || {};
-    return all[dateKey] || {};
+    const { isEthics, baseDateKey } = parseEthicsLegacyKey(dateKey);
+    if (!isEthics) {
+      return all[dateKey] || {};
+    }
+    // Include legacy pre-subject check-ins (stored under plain YYYY-MM-DD) in จริยะ (pre-Period 1)
+    const legacyPlain = all[baseDateKey] || {};
+    const legacyEthics = all[`${baseDateKey}__ethics`] || {};
+    const current = all[dateKey] || {};
+    const merged = { ...legacyPlain, ...legacyEthics, ...current };
+    const normalized = {};
+    Object.keys(merged).forEach(sid => {
+      const rec = merged[sid];
+      if (rec) {
+        normalized[sid] = rec.subject
+          ? rec
+          : { ...rec, subject: LEGACY_DEFAULT_SUBJECT, periodId: rec.periodId || 'ethics' };
+      }
+    });
+    return normalized;
   } catch { return {}; }
 }
 
@@ -171,8 +396,16 @@ function lsSaveAttendanceRecord(dateKey, studentId, record) {
 function lsDeleteAttendanceRecord(dateKey, studentId) {
   try {
     const all = JSON.parse(localStorage.getItem(LS_ATTENDANCE)) || {};
-    if (all[dateKey] && all[dateKey][studentId]) {
-      delete all[dateKey][studentId];
+    const { isEthics, baseDateKey } = parseEthicsLegacyKey(dateKey);
+    const keysToCheck = isEthics ? [dateKey, baseDateKey, `${baseDateKey}__ethics`] : [dateKey];
+    let changed = false;
+    keysToCheck.forEach(k => {
+      if (all[k] && all[k][studentId]) {
+        delete all[k][studentId];
+        changed = true;
+      }
+    });
+    if (changed) {
       localStorage.setItem(LS_ATTENDANCE, JSON.stringify(all));
     }
   } catch(e) { console.error('lsDeleteAttendanceRecord error:', e); }
@@ -250,12 +483,20 @@ async function sbGetStudents() {
   }));
 }
 
-async function sbSaveAttendance(dateKey, studentId, record) {
+async function sbSaveAttendance(storageDateKey, studentId, record) {
+  lsSaveAttMeta(storageDateKey, studentId, {
+    status: record.status || 'present',
+    subject: record.subject || '',
+    periodId: record.periodId || ''
+  });
   if (window.__fcMode !== 'supabase') return;
   const client = window.__fcSupabase;
   const toSave = {
-    id: `${dateKey}_${studentId}`,
-    date_key: dateKey,
+    id: `${storageDateKey}_${studentId}`,
+    date_key: storageDateKey,
+    period_id: record.periodId || '',
+    subject: record.subject || '',
+    status: record.status || 'present',
     student_id: studentId,
     name: record.name,
     student_class: record.studentClass || '',
@@ -264,11 +505,29 @@ async function sbSaveAttendance(dateKey, studentId, record) {
     photo_url: record.photoUrl || '',
     note: record.note || ''
   };
+
   let { error } = await client.from('attendance').upsert(toSave, { onConflict: 'id' });
-  if (error && error.message && error.message.includes('note')) {
-    delete toSave.note;
-    const retry = await client.from('attendance').upsert(toSave, { onConflict: 'id' });
-    error = retry.error;
+  // Backward compatibility if remote Supabase schema lacks newer columns
+  if (error && error.message) {
+    const msg = error.message.toLowerCase();
+    let stripped = false;
+    ['note', 'period_id', 'subject', 'status'].forEach(col => {
+      if (msg.includes(col)) {
+        delete toSave[col];
+        stripped = true;
+      }
+    });
+    if (stripped) {
+      const retry = await client.from('attendance').upsert(toSave, { onConflict: 'id' });
+      error = retry.error;
+    } else if (msg.includes('column')) {
+      // Generic column fallback
+      delete toSave.period_id;
+      delete toSave.subject;
+      delete toSave.status;
+      const retry = await client.from('attendance').upsert(toSave, { onConflict: 'id' });
+      error = retry.error;
+    }
   }
   if (error) {
     console.error('sbSaveAttendance error:', error);
@@ -276,20 +535,39 @@ async function sbSaveAttendance(dateKey, studentId, record) {
   }
 }
 
-async function sbGetAttendanceByDate(dateKey) {
+async function sbGetAttendanceByDate(storageDateKey) {
   if (window.__fcMode !== 'supabase') return null;
   const client = window.__fcSupabase;
-  const { data, error } = await client
-    .from('attendance')
-    .select('*')
-    .eq('date_key', dateKey);
+  const { isEthics, baseDateKey } = parseEthicsLegacyKey(storageDateKey);
+  const queryKeys = isEthics ? [baseDateKey, `${baseDateKey}__ethics`, storageDateKey] : [storageDateKey];
+
+  const { data, error } = isEthics
+    ? await client.from('attendance').select('*').in('date_key', queryKeys)
+    : await client.from('attendance').select('*').eq('date_key', storageDateKey);
 
   if (error) {
     console.error('sbGetAttendanceByDate error:', error);
     return null;
   }
+
+  const keyOrder = new Map(queryKeys.map((k, idx) => [k, idx]));
+  const orderedData = [...(data || [])].sort((a, b) => (keyOrder.get(a.date_key) ?? 0) - (keyOrder.get(b.date_key) ?? 0));
+
+  const metaMap = isEthics
+    ? { ...lsGetAttMeta(baseDateKey), ...lsGetAttMeta(`${baseDateKey}__ethics`), ...lsGetAttMeta(storageDateKey) }
+    : lsGetAttMeta(storageDateKey);
+
   const result = {};
-  data.forEach(d => {
+  orderedData.forEach(d => {
+    const meta = metaMap[d.student_id] || {};
+    const note = d.note || '';
+    let status = d.status || meta.status || '';
+    if (!status) {
+      if (note.includes('ขาดอัตโนมัติ')) status = 'absent';
+      else if (note.includes('ลา')) status = 'leave';
+      else if (note.includes('สาย')) status = 'late';
+      else status = 'present';
+    }
     result[d.student_id] = {
       name: d.name,
       studentId: d.student_id,
@@ -297,20 +575,28 @@ async function sbGetAttendanceByDate(dateKey) {
       time: d.time,
       timestamp: d.timestamp,
       photoUrl: d.photo_url,
-      note: d.note || ''
+      note: note,
+      status: status,
+      subject: d.subject || meta.subject || (isEthics ? LEGACY_DEFAULT_SUBJECT : ''),
+      periodId: d.period_id || meta.periodId || (isEthics ? 'ethics' : '')
     };
   });
   return result;
 }
 
-async function sbDeleteAttendance(dateKey, studentId) {
+async function sbDeleteAttendance(storageDateKey, studentId) {
+  const { isEthics, baseDateKey } = parseEthicsLegacyKey(storageDateKey);
+  lsDeleteAttMeta(storageDateKey, studentId);
+  if (isEthics) {
+    lsDeleteAttMeta(baseDateKey, studentId);
+    lsDeleteAttMeta(`${baseDateKey}__ethics`, studentId);
+  }
   if (window.__fcMode !== 'supabase') return;
   const client = window.__fcSupabase;
-  const { error } = await client
-    .from('attendance')
-    .delete()
-    .eq('date_key', dateKey)
-    .eq('student_id', studentId);
+  const keysToDelete = isEthics ? [storageDateKey, baseDateKey, `${baseDateKey}__ethics`] : [storageDateKey];
+  const { error } = isEthics
+    ? await client.from('attendance').delete().in('date_key', keysToDelete).eq('student_id', studentId)
+    : await client.from('attendance').delete().eq('date_key', storageDateKey).eq('student_id', studentId);
 
   if (error) {
     console.error('sbDeleteAttendance error:', error);
@@ -475,70 +761,311 @@ async function deleteStudent(studentId) {
 }
 
 // ==========================================
-// ATTENDANCE OPERATIONS
+// ATTENDANCE OPERATIONS (PERIOD-BASED)
 // ==========================================
-async function loadTodayAttendance() {
+function ensureActivePeriodInitialized() {
   state.todayKey = getTodayKey();
-  if (window.__fcMode === 'supabase') {
-    const att = await sbGetAttendanceByDate(state.todayKey);
-    state.todayAttendance = att || {};
-  } else {
-    state.todayAttendance = lsGetAttendance(state.todayKey);
+  if (!state.activePeriod) {
+    const slot = detectCurrentScheduleSlot(new Date());
+    state.activePeriod = { ...slot };
+    state.activePeriodId = slot.id;
+    state.activeSubject = slot.subject;
+    state.manualPeriodOverride = false;
   }
 }
 
-async function recordAttendance(student) {
+function getActiveStorageDateKey() {
+  ensureActivePeriodInitialized();
+  return getStorageDateKey(state.todayKey, state.activeSubject || state.activePeriod?.subject || state.activePeriodId);
+}
+
+function populateAttendancePeriodControls() {
+  ensureActivePeriodInitialized();
+  const subjectSelect = document.getElementById('attendance-subject-select');
+  const resetBtn = document.getElementById('reset-auto-period-btn');
+
+  if (resetBtn) {
+    resetBtn.classList.toggle('hidden', !state.manualPeriodOverride);
+  }
+
+  if (subjectSelect) {
+    const todaySlots = getScheduleForDate(state.todayKey);
+    const todaySubjects = [];
+    const seenToday = new Set();
+    todaySlots.forEach(s => {
+      if (s.subject && !seenToday.has(s.subject)) {
+        seenToday.add(s.subject);
+        todaySubjects.push(s);
+      }
+    });
+
+    const otherSubjects = ALL_TIMETABLE_SUBJECTS.filter(o => !seenToday.has(o.subject));
+    let html = `<optgroup label="วันนี้ (${THAI_DAYS[new Date().getDay()] || ''})">`;
+    todaySubjects.forEach(s => {
+      html += `<option value="${s.subject}">${s.subject}</option>`;
+    });
+    html += `</optgroup>`;
+
+    if (otherSubjects.length > 0) {
+      html += `<optgroup label="วิชาอื่นๆ">`;
+      otherSubjects.forEach(o => {
+        html += `<option value="${o.subject}">${o.subject}</option>`;
+      });
+      html += `</optgroup>`;
+    }
+
+    if (state.activeSubject && !seenToday.has(state.activeSubject) && !otherSubjects.some(o => o.subject === state.activeSubject)) {
+      html = `<option value="${state.activeSubject}">${state.activeSubject}</option>` + html;
+    }
+
+    subjectSelect.innerHTML = html;
+    subjectSelect.value = state.activeSubject;
+  }
+
+  const displayEl = document.getElementById('att-subject-display');
+  if (displayEl) {
+    displayEl.textContent = state.activeSubject || subjectSelect?.value || 'เลือกวิชา';
+  }
+
+  updatePeriodPunctualityBanner();
+}
+
+function formatCountdownMMSS(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function updatePeriodPunctualityBanner() {
+  const pill = document.getElementById('att-punctuality-pill');
+  if (!pill || !state.activePeriod) return;
+
+  const period = state.activePeriod;
+  const nowSec = timeToSeconds(getCurrentTimeHMS(new Date()));
+  const startSec = timeToSeconds(period.start);
+  const diffSec = nowSec - startSec;
+
+  pill.classList.remove('ontime', 'late', 'absent');
+
+  if (diffSec < 0) {
+    pill.classList.add('ontime');
+    pill.textContent = `เริ่ม ${period.start}`;
+  } else if (diffSec <= 5 * 60) {
+    const remainSec = 5 * 60 - diffSec;
+    pill.classList.add('ontime');
+    pill.textContent = `ตรงเวลา ${formatCountdownMMSS(remainSec)}`;
+  } else if (diffSec <= 10 * 60) {
+    const remainAbsentSec = 10 * 60 - diffSec;
+    pill.classList.add('late');
+    pill.textContent = `สาย ${formatCountdownMMSS(remainAbsentSec)}`;
+  } else {
+    pill.classList.add('absent');
+    pill.textContent = `ขาดอัตโนมัติ`;
+    autoMarkAbsentForActivePeriod();
+  }
+}
+
+function startPeriodClockLoop() {
+  if (state.periodTimerInterval) clearInterval(state.periodTimerInterval);
+  state.periodTimerInterval = setInterval(() => {
+    const now = new Date();
+    const newTodayKey = getTodayKey();
+    if (newTodayKey !== state.todayKey) {
+      state.todayKey = newTodayKey;
+      state.manualPeriodOverride = false;
+    }
+
+    // Auto-advance to current timetable subject if user hasn't manually overridden
+    if (!state.manualPeriodOverride) {
+      const detected = detectCurrentScheduleSlot(now);
+      if (detected && (detected.id !== state.activePeriodId || detected.subject !== state.activeSubject)) {
+        state.activePeriod = { ...detected };
+        state.activePeriodId = detected.id;
+        state.activeSubject = detected.subject;
+        state.recognitionCooldown = {};
+        populateAttendancePeriodControls();
+        loadTodayAttendance().then(() => {
+          updateCounters();
+          renderRecentCheckIns();
+        });
+        showToast(`เปลี่ยนวิชาอัตโนมัติตามตาราง: ${detected.subject}`, 'info', 2500);
+        return;
+      }
+    }
+
+    updatePeriodPunctualityBanner();
+  }, 1000);
+}
+
+async function autoMarkAbsentForActivePeriod() {
+  ensureActivePeriodInitialized();
+  if (!state.students || state.students.length === 0) return;
+  const storageKey = getActiveStorageDateKey();
+  if (state.autoAbsentDone[storageKey]) return;
+
+  // Only auto-mark when past 10 minutes of the active period start time
+  if (!isPeriodAutoAbsentReached(state.todayKey, state.activePeriod)) return;
+  state.autoAbsentDone[storageKey] = true;
+
+  const missingStudents = state.students.filter(s => !state.todayAttendance[s.studentId]);
+  if (missingStudents.length === 0) return;
+
   const now = new Date();
+  const timeStr = getCurrentTimeHMS(now);
+  const ts = now.toISOString();
+
+  for (const student of missingStudents) {
+    const record = {
+      name: student.name,
+      studentId: student.studentId,
+      studentClass: student.studentClass || 'ม.6/4',
+      time: timeStr,
+      timestamp: ts,
+      photoUrl: student.photoUrl || '',
+      status: 'absent',
+      periodId: state.activePeriodId,
+      subject: state.activeSubject || state.activePeriod.subject || '',
+      note: 'ขาดอัตโนมัติ (เกิน 10 นาที)'
+    };
+    state.todayAttendance[student.studentId] = record;
+    try {
+      if (window.__fcMode === 'supabase') {
+        await sbSaveAttendance(storageKey, student.studentId, record);
+      } else {
+        lsSaveAttendanceRecord(storageKey, student.studentId, record);
+      }
+    } catch (e) {
+      console.warn('autoMarkAbsent save failed for', student.studentId, e);
+    }
+  }
+
+  updateCounters();
+  if (state.currentPage === 'reports') {
+    const rDate = document.getElementById('report-date')?.value;
+    const rSubj = document.getElementById('report-period')?.value;
+    if (rDate === state.todayKey && rSubj === state.activeSubject) {
+      loadReport(rDate, rSubj);
+    }
+  }
+}
+
+async function onAttendanceSubjectChange(subjectName) {
+  ensureActivePeriodInitialized();
+  state.activeSubject = subjectName;
+  state.manualPeriodOverride = true;
+  state.recognitionCooldown = {};
+
+  // Match scheduled slot on today's timetable if available
+  const todaySlots = getScheduleForDate(state.todayKey);
+  const subjectSlot = todaySlots.find(s => s.subject === subjectName);
+
+  if (subjectSlot) {
+    state.activePeriod = { ...subjectSlot };
+    state.activePeriodId = subjectSlot.id;
+  }
+
+  populateAttendancePeriodControls();
+  await loadTodayAttendance();
+  updateCounters();
+  renderRecentCheckIns();
+  showToast(`เลือกวิชา: ${subjectName}`, 'info', 2000);
+}
+
+async function resetToAutoPeriod() {
+  state.manualPeriodOverride = false;
+  const slot = detectCurrentScheduleSlot(new Date());
+  state.activePeriod = { ...slot };
+  state.activePeriodId = slot.id;
+  state.activeSubject = slot.subject;
+  state.recognitionCooldown = {};
+
+  populateAttendancePeriodControls();
+  await loadTodayAttendance();
+  updateCounters();
+  renderRecentCheckIns();
+  showToast(`กลับมาที่วิชาตามตารางตอนนี้: ${slot.subject}`, 'success', 2000);
+}
+
+async function loadTodayAttendance() {
+  ensureActivePeriodInitialized();
+  const storageKey = getActiveStorageDateKey();
+  if (window.__fcMode === 'supabase') {
+    const att = await sbGetAttendanceByDate(storageKey);
+    state.todayAttendance = att || {};
+  } else {
+    state.todayAttendance = lsGetAttendance(storageKey);
+  }
+  await autoMarkAbsentForActivePeriod();
+}
+
+async function recordAttendance(student) {
+  ensureActivePeriodInitialized();
+  const storageKey = getActiveStorageDateKey();
+  const now = new Date();
+  const timeStr = getCurrentTimeHMS(now);
+  const punctuality = evaluatePunctuality(state.activePeriod, timeStr);
+  const status = punctuality.status;
+  const note = status === 'late'
+    ? `มาสาย (${punctuality.lateMinutes} นาที)`
+    : (status === 'absent' ? 'ขาดอัตโนมัติ (เกิน 10 นาที)' : '');
+
   const record = {
     name: student.name,
     studentId: student.studentId,
     studentClass: student.studentClass || '',
-    time: formatTime(now),
+    time: timeStr,
     timestamp: now.toISOString(),
-    photoUrl: student.photoUrl || ''
+    photoUrl: student.photoUrl || '',
+    status: status,
+    periodId: state.activePeriodId,
+    subject: state.activeSubject || state.activePeriod?.subject || '',
+    note: note
   };
   state.todayAttendance[student.studentId] = record;
 
   if (window.__fcMode === 'supabase') {
-    await sbSaveAttendance(state.todayKey, student.studentId, record);
+    await sbSaveAttendance(storageKey, student.studentId, record);
   } else {
-    lsSaveAttendanceRecord(state.todayKey, student.studentId, record);
+    lsSaveAttendanceRecord(storageKey, student.studentId, record);
   }
   return record;
 }
 
-async function removeAttendance(dateKey, studentId) {
+async function removeAttendance(dateKey, studentId, subjectKey = null) {
   const sid = String(studentId);
-  if (dateKey === state.todayKey) {
+  const subj = subjectKey || state.activeSubject || state.activePeriod?.subject || '';
+  const storageKey = getStorageDateKey(dateKey, subj);
+
+  if (dateKey === state.todayKey && subj === state.activeSubject) {
     delete state.todayAttendance[sid];
     delete state.recognitionCooldown[sid];
   }
 
   if (window.__fcMode === 'supabase') {
-    await sbDeleteAttendance(dateKey, sid);
+    await sbDeleteAttendance(storageKey, sid);
   } else {
-    lsDeleteAttendanceRecord(dateKey, sid);
+    lsDeleteAttendanceRecord(storageKey, sid);
   }
 }
 
-window.removeAttendanceAction = async (studentId, dateKey = null) => {
+window.removeAttendanceAction = async (studentId, dateKey = null, subjectKey = null) => {
   const dKey = dateKey || document.getElementById('report-date')?.value || state.todayKey || getTodayKey();
+  const subj = subjectKey || (state.currentPage === 'reports' ? document.getElementById('report-period')?.value : null) || state.activeSubject;
   const student = state.students.find(s => String(s.studentId) === String(studentId));
   const studentName = student ? student.name : `รหัส ${studentId}`;
 
   const confirmed = await showConfirm(
     'เอาชื่อออกจากการเช็คชื่อ',
-    `คุณต้องการยกเลิกการลงชื่อของ "${studentName}" (วันที่ ${dKey}) หรือไม่? สถานะจะถูกเปลี่ยนกลับเป็น "ยังไม่พบ/ขาดเรียน"`
+    `คุณต้องการยกเลิกการลงชื่อของ "${studentName}" (${subj} • ${dKey}) หรือไม่?`
   );
   if (!confirmed) return;
 
   try {
-    await removeAttendance(dKey, studentId);
+    await removeAttendance(dKey, studentId, subj);
 
-    // Re-render recent 3 check-ins
     renderRecentCheckIns();
 
-    // Hide or reset recognition result banner if currently showing this student
     const resultNameEl = document.getElementById('result-name');
     if (resultNameEl && resultNameEl.textContent === studentName) {
       document.getElementById('recognition-result')?.classList.add('hidden');
@@ -546,10 +1073,10 @@ window.removeAttendanceAction = async (studentId, dateKey = null) => {
 
     updateCounters();
 
-    // Refresh report if currently viewing this date
     const reportDateInput = document.getElementById('report-date');
-    if (reportDateInput && reportDateInput.value === dKey) {
-      loadReport(dKey);
+    const reportPeriodSelect = document.getElementById('report-period');
+    if (reportDateInput && reportDateInput.value === dKey && (!reportPeriodSelect || reportPeriodSelect.value === subj)) {
+      loadReport(dKey, subj);
     }
 
     showToast(`เอาชื่อ "${studentName}" ออกจากการเช็คชื่อแล้ว`, 'success');
@@ -902,7 +1429,8 @@ async function startAttendanceDetection() {
 
       if (match && match.isQualified) {
         const student = match.student;
-        const isAlreadyCheckedIn = !!state.todayAttendance[student.studentId];
+        const existingRec = state.todayAttendance[student.studentId];
+        const livePunctuality = evaluatePunctuality(state.activePeriod, getCurrentTimeHMS(new Date()));
 
         // Multi-frame temporal consensus verification
         if (state.verification.studentId === student.studentId) {
@@ -912,18 +1440,27 @@ async function startAttendanceDetection() {
           state.verification.consecutiveCount = 1;
         }
 
-        if (isAlreadyCheckedIn) {
-          // Already recorded attendance today
-          primaryColor = '#16a34a';
-          tagText = `${student.name} (เช็คแล้ว)`;
+        if (existingRec && existingRec.status !== 'absent') {
+          // Already recorded attendance for this period
+          const isLateRec = existingRec.status === 'late';
+          primaryColor = isLateRec ? '#f59e0b' : '#16a34a';
+          tagText = `${student.name} (${isLateRec ? 'สาย' : 'เช็คแล้ว'})`;
           scoreText = `${match.confidence}% ยืนยัน`;
-          showRecognitionResult(student, match.distance);
+          showRecognitionResult(student, match.distance, existingRec);
+        } else if (livePunctuality.status === 'absent') {
+          // Over 10 minutes -> Auto-absent, do not check in as present/late
+          primaryColor = '#dc2626';
+          tagText = `เกิน 10 นาที • ${student.name} (ขาดอัตโนมัติ)`;
+          scoreText = `${match.confidence}%`;
+          showRecognitionResult(student, match.distance, { status: 'absent', time: getCurrentTimeHMS() });
+          autoMarkAbsentForActivePeriod();
         } else if (state.verification.consecutiveCount >= REQUIRED_CONSECUTIVE_FRAMES) {
           // Confirmed across multiple consecutive frames!
-          primaryColor = '#16a34a';
-          tagText = `✓ ${student.name}`;
+          const isLateNow = livePunctuality.status === 'late';
+          primaryColor = isLateNow ? '#f59e0b' : '#16a34a';
+          tagText = `${isLateNow ? '⏱ สาย:' : '✓'} ${student.name}`;
           scoreText = `${match.confidence}% ยืนยัน`;
-          showRecognitionResult(student, match.distance);
+          showRecognitionResult(student, match.distance, { status: livePunctuality.status, time: getCurrentTimeHMS() });
 
           // Record attendance (cooldown 10s per student)
           const now = Date.now();
@@ -933,7 +1470,11 @@ async function startAttendanceDetection() {
             recordAttendance(student).then(record => {
               addTodayEntry(student, record);
               updateCounters();
-              showToast(`${student.name} เช็คชื่อเรียบร้อยแล้ว (${record.time})`, 'success');
+              if (record.status === 'late') {
+                showToast(`⏱ ${student.name} มาสาย (${record.note || 'เกิน 5 นาที'}) • ${record.time}`, 'warning');
+              } else {
+                showToast(`✓ ${student.name} เช็คชื่อเข้าเรียนตรงเวลา (${record.time})`, 'success');
+              }
             });
           }
         } else {
@@ -1042,10 +1583,20 @@ async function startAttendanceDetection() {
   runFrame();
 }
 
-function showRecognitionResult(student, distance) {
+function showRecognitionResult(student, distance, overrideRec = null) {
   const el = document.getElementById('recognition-result');
-  el.classList.remove('hidden', 'fail');
-  el.classList.add('success');
+  const savedRec = state.todayAttendance[student.studentId];
+  const rec = overrideRec || savedRec;
+  const st = rec?.status || 'present';
+
+  el.classList.remove('hidden', 'fail', 'success', 'late');
+  if (st === 'absent') {
+    el.classList.add('fail');
+  } else if (st === 'late') {
+    el.classList.add('late');
+  } else {
+    el.classList.add('success');
+  }
 
   const avatar = document.getElementById('result-avatar');
   avatar.innerHTML = student.photoUrl
@@ -1053,30 +1604,36 @@ function showRecognitionResult(student, distance) {
     : `<span>${student.studentNumber || initials(student.name)}</span>`;
 
   document.getElementById('result-name').textContent = student.name;
-  const isAlready = !!state.todayAttendance[student.studentId];
-  document.getElementById('result-status').textContent = isAlready
-    ? `เช็คชื่อแล้วเวลา ${state.todayAttendance[student.studentId]?.time || ''}`
-    : 'บันทึกเวลาเรียนเรียบร้อยแล้ว';
+  const subj = state.activeSubject || state.activePeriod?.subject || '';
+  if (st === 'absent') {
+    document.getElementById('result-status').textContent = `เกิน 10 นาที • ขาดอัตโนมัติ (${subj})`;
+  } else if (st === 'late') {
+    document.getElementById('result-status').textContent = `มาสาย • ${rec?.time || ''} (${subj})`;
+  } else if (savedRec) {
+    document.getElementById('result-status').textContent = `เช็คชื่อแล้ว ${savedRec.time || ''} (${subj})`;
+  } else {
+    document.getElementById('result-status').textContent = `ตรงเวลา • ${subj}`;
+  }
 
   const actionsEl = document.getElementById('result-actions');
   if (actionsEl) {
-    actionsEl.innerHTML = `
+    actionsEl.innerHTML = (savedRec && savedRec.status !== 'absent') ? `
       <button class="btn-pill-undo" onclick="removeAttendanceAction('${student.studentId}')" title="เอาชื่อออกจากการเช็คชื่อ">
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
         <span>เอาออก</span>
       </button>
-    `;
+    ` : '';
   }
 
-  document.getElementById('result-icon').innerHTML = `
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.5">
-      <path d="M20 6L9 17l-5-5"/>
-    </svg>`;
+  const iconColor = st === 'absent' ? '#f43f5e' : (st === 'late' ? '#f97316' : '#10b981');
+  document.getElementById('result-icon').innerHTML = st === 'absent'
+    ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${iconColor}" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`
+    : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${iconColor}" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>`;
 }
 
 function showUnknownResult() {
   const el = document.getElementById('recognition-result');
-  el.classList.remove('hidden', 'success');
+  el.classList.remove('hidden', 'success', 'late');
   el.classList.add('fail');
 
   const avatar = document.getElementById('result-avatar');
@@ -1097,16 +1654,17 @@ function renderRecentCheckIns() {
   const container = document.getElementById('today-list');
   if (!container) return;
 
-  const entries = Object.values(state.todayAttendance);
+  // Show only checked-in students (present, late, leave), excluding auto-absent entries
+  const entries = Object.values(state.todayAttendance).filter(r => r && r.status !== 'absent');
 
   const countEl = document.getElementById('today-feed-count');
-  if (countEl) countEl.textContent = `เช็คชื่อแล้ว ${entries.length} คน`;
+  if (countEl) countEl.textContent = state.activeSubject ? `${state.activeSubject} • ${entries.length} คน` : `เช็คชื่อแล้ว ${entries.length} คน`;
 
   if (entries.length === 0) {
     container.innerHTML = `
       <div class="recent-empty" id="feed-empty">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        <span>ยังไม่มีข้อมูลการเช็คชื่อล่าสุด</span>
+        <span>ยังไม่มีข้อมูลการเช็คชื่อในคาบนี้</span>
       </div>
     `;
     return;
@@ -1129,6 +1687,10 @@ function renderRecentCheckIns() {
       studentNumber: '',
       photoUrl: rec.photoUrl || ''
     };
+    const isLate = rec.status === 'late';
+    const statusTag = isLate
+      ? `<span class="recent-status-badge late">สาย</span>`
+      : `<span class="recent-status-badge ontime">ตรงเวลา</span>`;
 
     return `
       <div class="recent-chip" id="entry-${student.studentId}">
@@ -1145,6 +1707,7 @@ function renderRecentCheckIns() {
           <div class="recent-time">
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             <span>${rec.time}</span>
+            ${statusTag}
           </div>
         </div>
         <button class="btn-recent-remove" onclick="removeAttendanceAction('${student.studentId}')" title="เอาชื่อออกจากการเช็คชื่อ">
@@ -1164,7 +1727,8 @@ function updateTodayFeedCount() {
 }
 
 function updateCounters() {
-  const presentCount = Object.keys(state.todayAttendance).length;
+  const checkedInEntries = Object.values(state.todayAttendance).filter(r => r && r.status !== 'absent');
+  const presentCount = checkedInEntries.length;
   const totalCount = state.students.length;
   const absentCount = Math.max(0, totalCount - presentCount);
 
@@ -1784,25 +2348,84 @@ window.deleteStudentAction = async (studentId) => {
 // ==========================================
 // REPORTS PAGE & MANUAL CHECK-IN
 // ==========================================
-let currentManualCheckIn = { studentId: null, dateKey: null };
+let currentManualCheckIn = { studentId: null, dateKey: null, subjectKey: null };
 
-window.openManualCheckInModal = async (studentId, dateKey = null) => {
+function getEffectiveRecordStatus(rec, autoAbsentActive) {
+  if (!rec) {
+    return autoAbsentActive ? 'absent' : 'pending';
+  }
+  const note = rec.note || '';
+  if (rec.status === 'leave' || note.includes('ลา')) return 'leave';
+  if (rec.status === 'absent' || note.includes('ขาดอัตโนมัติ')) return 'absent';
+  if (rec.status === 'late' || note.includes('สาย')) return 'late';
+  return 'present';
+}
+
+function getSlotForSubjectOnDate(dateKey, subjectName) {
+  const slots = getScheduleForDate(dateKey);
+  return slots.find(s => s.subject === subjectName) || (dateKey === state.todayKey ? state.activePeriod : null);
+}
+
+function populateReportPeriodPicker(dateKey, preferredSubject = null) {
+  const select = document.getElementById('report-period');
+  if (!select) return null;
+
+  const todaySlots = getScheduleForDate(dateKey);
+  const seen = new Set();
+  const daySubjects = [];
+  todaySlots.forEach(s => {
+    if (s.subject && !seen.has(s.subject)) {
+      seen.add(s.subject);
+      daySubjects.push(s);
+    }
+  });
+  const otherSubjects = ALL_TIMETABLE_SUBJECTS.filter(o => !seen.has(o.subject));
+
+  let html = `<optgroup label="วิชาในตารางวันนี้">`;
+  daySubjects.forEach(s => {
+    html += `<option value="${s.subject}">${s.subject} (${s.start})</option>`;
+  });
+  html += `</optgroup>`;
+  if (otherSubjects.length > 0) {
+    html += `<optgroup label="วิชาอื่นๆ">`;
+    otherSubjects.forEach(o => {
+      html += `<option value="${o.subject}">${o.subject}</option>`;
+    });
+    html += `</optgroup>`;
+  }
+
+  const currentVal = preferredSubject || select.value;
+  select.innerHTML = html;
+
+  const allValid = new Set([...daySubjects.map(s => s.subject), ...otherSubjects.map(o => o.subject)]);
+  if (currentVal && allValid.has(currentVal)) {
+    select.value = currentVal;
+  } else if (dateKey === getTodayKey() && state.activeSubject && allValid.has(state.activeSubject)) {
+    select.value = state.activeSubject;
+  } else if (daySubjects.length > 0) {
+    select.value = daySubjects[0].subject;
+  }
+  return select.value;
+}
+
+window.openManualCheckInModal = async (studentId, dateKey = null, subjectKey = null) => {
   const dKey = dateKey || document.getElementById('report-date')?.value || state.todayKey || getTodayKey();
+  const subj = subjectKey || document.getElementById('report-period')?.value || state.activeSubject;
   const student = state.students.find(s => String(s.studentId) === String(studentId));
   if (!student) return;
 
-  currentManualCheckIn = { studentId: student.studentId, dateKey: dKey };
+  currentManualCheckIn = { studentId: student.studentId, dateKey: dKey, subjectKey: subj };
+  const storageKey = getStorageDateKey(dKey, subj);
 
-  // Fetch record for this student on this date if exists
   let rec = null;
-  if (dKey === state.todayKey && state.todayAttendance[student.studentId]) {
+  if (dKey === state.todayKey && subj === state.activeSubject && state.todayAttendance[student.studentId]) {
     rec = state.todayAttendance[student.studentId];
   } else {
     let dayData = {};
     if (window.__fcMode === 'supabase') {
-      dayData = await sbGetAttendanceByDate(dKey) || {};
+      dayData = await sbGetAttendanceByDate(storageKey) || {};
     } else {
-      dayData = lsGetAttendance(dKey);
+      dayData = lsGetAttendance(storageKey);
     }
     rec = dayData[student.studentId];
   }
@@ -1812,6 +2435,7 @@ window.openManualCheckInModal = async (studentId, dateKey = null) => {
   const avatarEl = document.getElementById('modal-checkin-avatar');
   const nameEl = document.getElementById('modal-checkin-name');
   const metaEl = document.getElementById('modal-checkin-meta');
+  const statusSelect = document.getElementById('modal-checkin-status');
   const timeInput = document.getElementById('modal-checkin-time');
   const noteInput = document.getElementById('modal-checkin-note');
 
@@ -1822,8 +2446,11 @@ window.openManualCheckInModal = async (studentId, dateKey = null) => {
       : `<span>#${student.studentNumber || initials(student.name)}</span>`;
   }
   if (nameEl) nameEl.textContent = student.name;
-  if (metaEl) metaEl.textContent = `เลขที่ ${student.studentNumber || '—'} • รหัส ${student.studentId} • ห้อง ${student.studentClass || 'ม.6/4'} • วันที่ ${dKey}`;
-  if (timeInput) timeInput.value = rec?.time || formatTime(new Date());
+  if (metaEl) metaEl.textContent = `เลขที่ ${student.studentNumber || '—'} • รหัส ${student.studentId} • วิชา ${subj} • ${dKey}`;
+
+  const effectiveStatus = rec ? getEffectiveRecordStatus(rec, false) : 'present';
+  if (statusSelect) statusSelect.value = effectiveStatus;
+  if (timeInput) timeInput.value = rec?.time || getCurrentTimeHMS(new Date());
   if (noteInput) noteInput.value = rec?.note || '';
 
   modal.classList.remove('hidden');
@@ -1831,11 +2458,16 @@ window.openManualCheckInModal = async (studentId, dateKey = null) => {
 
 window.closeManualCheckInModal = () => {
   document.getElementById('manual-checkin-modal')?.classList.add('hidden');
-  currentManualCheckIn = { studentId: null, dateKey: null };
+  currentManualCheckIn = { studentId: null, dateKey: null, subjectKey: null };
 };
 
 window.setQuickTag = (tag) => {
   const noteInput = document.getElementById('modal-checkin-note');
+  const statusSelect = document.getElementById('modal-checkin-status');
+  if (statusSelect) {
+    if (tag.includes('ลา')) statusSelect.value = 'leave';
+    else if (tag.includes('สาย')) statusSelect.value = 'late';
+  }
   if (!noteInput) return;
   const cur = noteInput.value.trim();
   if (!cur) {
@@ -1846,14 +2478,24 @@ window.setQuickTag = (tag) => {
 };
 
 window.saveManualCheckInAction = async () => {
-  const { studentId, dateKey } = currentManualCheckIn;
+  const { studentId, dateKey, subjectKey } = currentManualCheckIn;
   if (!studentId || !dateKey) return;
 
   const student = state.students.find(s => String(s.studentId) === String(studentId));
   if (!student) return;
 
-  const timeVal = document.getElementById('modal-checkin-time')?.value.trim() || formatTime(new Date());
-  const noteVal = document.getElementById('modal-checkin-note')?.value.trim() || '';
+  const subj = subjectKey || document.getElementById('report-period')?.value || state.activeSubject;
+  const storageKey = getStorageDateKey(dateKey, subj);
+  const periodObj = getSlotForSubjectOnDate(dateKey, subj);
+
+  const statusVal = document.getElementById('modal-checkin-status')?.value || 'present';
+  const timeVal = document.getElementById('modal-checkin-time')?.value.trim() || getCurrentTimeHMS(new Date());
+  let noteVal = document.getElementById('modal-checkin-note')?.value.trim() || '';
+  if (statusVal === 'leave' && !noteVal.includes('ลา')) {
+    noteVal = noteVal ? `ลา (${noteVal})` : 'ลา';
+  } else if (statusVal === 'late' && !noteVal) {
+    noteVal = 'มาสาย';
+  }
 
   const record = {
     name: student.name,
@@ -1862,6 +2504,9 @@ window.saveManualCheckInAction = async () => {
     time: timeVal,
     timestamp: new Date().toISOString(),
     photoUrl: student.photoUrl || '',
+    status: statusVal,
+    periodId: periodObj?.id || state.activePeriodId || '',
+    subject: subj,
     note: noteVal
   };
 
@@ -1869,19 +2514,19 @@ window.saveManualCheckInAction = async () => {
   if (btn) btn.disabled = true;
 
   try {
-    if (dateKey === state.todayKey) {
+    if (dateKey === state.todayKey && subj === state.activeSubject) {
       state.todayAttendance[student.studentId] = record;
     }
 
     if (window.__fcMode === 'supabase') {
-      await sbSaveAttendance(dateKey, student.studentId, record);
+      await sbSaveAttendance(storageKey, student.studentId, record);
     } else {
-      lsSaveAttendanceRecord(dateKey, student.studentId, record);
+      lsSaveAttendanceRecord(storageKey, student.studentId, record);
     }
 
     updateCounters();
     renderRecentCheckIns();
-    loadReport(dateKey);
+    loadReport(dateKey, subj);
     closeManualCheckInModal();
     showToast(`บันทึกการเช็คชื่อ ${student.name} เรียบร้อยแล้ว`, 'success');
   } catch (err) {
@@ -1891,32 +2536,44 @@ window.saveManualCheckInAction = async () => {
   }
 };
 
-async function loadReport(dateKey) {
+async function loadReport(dateKey, subjectKey = null) {
+  const subj = populateReportPeriodPicker(dateKey, subjectKey);
+  const storageKey = getStorageDateKey(dateKey, subj);
+  const periodObj = getSlotForSubjectOnDate(dateKey, subj);
+  const autoAbsentActive = isPeriodAutoAbsentReached(dateKey, periodObj);
+
   let attendance = {};
-  if (window.__fcMode === 'supabase') {
-    attendance = await sbGetAttendanceByDate(dateKey) || {};
+  if (dateKey === state.todayKey && subj === state.activeSubject) {
+    await autoMarkAbsentForActivePeriod();
+    attendance = state.todayAttendance || {};
+  } else if (window.__fcMode === 'supabase') {
+    attendance = await sbGetAttendanceByDate(storageKey) || {};
   } else {
-    attendance = lsGetAttendance(dateKey);
+    attendance = lsGetAttendance(storageKey);
   }
 
-  const allRecords = Object.values(attendance);
+  let presentCount = 0;
+  let lateCount = 0;
   let leaveCount = 0;
-  let presentOnlyCount = 0;
+  let absentCount = 0;
 
-  allRecords.forEach(rec => {
-    if (rec && rec.note && rec.note.includes('ลา')) {
-      leaveCount++;
-    } else {
-      presentOnlyCount++;
-    }
+  state.students.forEach(s => {
+    const rec = attendance[s.studentId];
+    const st = getEffectiveRecordStatus(rec, autoAbsentActive);
+    if (st === 'present') presentCount++;
+    else if (st === 'late') lateCount++;
+    else if (st === 'leave') leaveCount++;
+    else absentCount++;
   });
 
   const totalCount = state.students.length;
-  const absentCount = Math.max(0, totalCount - allRecords.length);
-  const rate = totalCount > 0 ? Math.round(presentOnlyCount / totalCount * 100) : 0;
+  const attendedCount = presentCount + lateCount;
+  const rate = totalCount > 0 ? Math.round(attendedCount / totalCount * 100) : 0;
 
   const elPresent = document.getElementById('rstat-present');
-  if (elPresent) elPresent.textContent = presentOnlyCount;
+  if (elPresent) elPresent.textContent = presentCount;
+  const elLate = document.getElementById('rstat-late');
+  if (elLate) elLate.textContent = lateCount;
   const elLeave = document.getElementById('rstat-leave');
   if (elLeave) elLeave.textContent = leaveCount;
   const elAbsent = document.getElementById('rstat-absent');
@@ -1936,15 +2593,31 @@ async function loadReport(dateKey) {
   empty.classList.add('hidden');
   tbody.innerHTML = state.students.map(s => {
     const rec = attendance[s.studentId];
-    const isLeave = !!(rec && rec.note && rec.note.includes('ลา'));
-    let leaveLabel = 'ลา';
-    if (isLeave) {
-      if (rec.note.includes('ลาป่วย')) leaveLabel = 'ลาป่วย';
-      else if (rec.note.includes('ลากิจ')) leaveLabel = 'ลากิจ';
+    const st = getEffectiveRecordStatus(rec, autoAbsentActive);
+    const isLeave = st === 'leave';
+    const isLate = st === 'late';
+
+    let statusBadgeHtml = '';
+    if (st === 'leave') {
+      let leaveLabel = 'ลา';
+      if (rec?.note?.includes('ลาป่วย')) leaveLabel = 'ลาป่วย';
+      else if (rec?.note?.includes('ลากิจ')) leaveLabel = 'ลากิจ';
+      statusBadgeHtml = `<span class="status-leave"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> ${leaveLabel}</span>`;
+    } else if (st === 'late') {
+      statusBadgeHtml = `<span class="status-late"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> มาสาย</span>`;
+    } else if (st === 'present') {
+      statusBadgeHtml = `<span class="status-present"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> เข้าเรียน</span>`;
+    } else if (st === 'absent') {
+      statusBadgeHtml = `<span class="status-absent"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> ขาดอัตโนมัติ</span>`;
+    } else {
+      statusBadgeHtml = `<span class="status-absent"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/></svg> ยังไม่พบ</span>`;
     }
 
+    const rowClass = isLeave ? 'row-leave' : (isLate ? 'row-late' : '');
+    const displayTime = (rec && st !== 'absent') ? rec.time : '—';
+
     return `
-      <tr class="${isLeave ? 'row-leave' : ''}">
+      <tr class="${rowClass}">
         <td class="cell-mono">${s.studentId}</td>
         <td>
           <div style="display:flex;align-items:center;gap:12px;">
@@ -1958,21 +2631,16 @@ async function loadReport(dateKey) {
           </div>
         </td>
         <td><span class="table-tag">${s.studentClass || 'ม.6/4'}</span></td>
-        <td class="cell-mono">${rec ? rec.time : '—'}</td>
-        <td>${rec
-          ? (isLeave
-              ? `<span class="status-leave"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> ${leaveLabel}</span>`
-              : `<span class="status-present"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> เข้าเรียน</span>`)
-          : `<span class="status-absent"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> ยังไม่พบ</span>`}
-        </td>
+        <td class="cell-mono">${displayTime}</td>
+        <td>${statusBadgeHtml}</td>
         <td>
           ${rec && rec.note ? `
-            <span class="report-note-chip ${isLeave ? 'note-leave' : ''}" onclick="openManualCheckInModal('${s.studentId}', '${dateKey}')" title="คลิกเพื่อแก้ไขหมายเหตุ">
+            <span class="report-note-chip ${isLeave ? 'note-leave' : ''}" onclick="openManualCheckInModal('${s.studentId}', '${dateKey}', '${subj}')" title="คลิกเพื่อแก้ไขหมายเหตุ">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
               <span>${rec.note}</span>
             </span>
           ` : (rec ? `
-            <button class="btn-ghost-note" onclick="openManualCheckInModal('${s.studentId}', '${dateKey}')" title="เพิ่มหมายเหตุ">
+            <button class="btn-ghost-note" onclick="openManualCheckInModal('${s.studentId}', '${dateKey}', '${subj}')" title="เพิ่มหมายเหตุ">
               + หมายเหตุ
             </button>
           ` : `
@@ -1981,17 +2649,17 @@ async function loadReport(dateKey) {
         </td>
         <td style="text-align:center;">
           <div class="report-actions-cell">
-            ${rec ? `
-              <button class="btn-edit-note" onclick="openManualCheckInModal('${s.studentId}', '${dateKey}')" title="แก้ไขเวลาหรือหมายเหตุ">
+            ${rec && st !== 'absent' ? `
+              <button class="btn-edit-note" onclick="openManualCheckInModal('${s.studentId}', '${dateKey}', '${subj}')" title="แก้ไขเวลาหรือหมายเหตุ">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                 <span>แก้ไข</span>
               </button>
-              <button class="btn-cancel-att" onclick="removeAttendanceAction('${s.studentId}', '${dateKey}')" title="เอาชื่อออกจากการเช็คชื่อ">
+              <button class="btn-cancel-att" onclick="removeAttendanceAction('${s.studentId}', '${dateKey}', '${subj}')" title="เอาชื่อออกจากการเช็คชื่อ">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
                 <span>เอาออก</span>
               </button>
             ` : `
-              <button class="btn-checkin-manual" onclick="openManualCheckInModal('${s.studentId}', '${dateKey}')" title="กดเช็คชื่อและเขียนหมายเหตุ">
+              <button class="btn-checkin-manual" onclick="openManualCheckInModal('${s.studentId}', '${dateKey}', '${subj}')" title="กดเช็คชื่อและเขียนหมายเหตุ">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
                 <span>เช็คชื่อ</span>
               </button>
@@ -2003,32 +2671,42 @@ async function loadReport(dateKey) {
   }).join('');
 }
 
-async function exportCSV(dateKey) {
+async function exportCSV(dateKey, subjectKey = null) {
+  const subj = subjectKey || document.getElementById('report-period')?.value || state.activeSubject;
+  const storageKey = getStorageDateKey(dateKey, subj);
+  const periodObj = getSlotForSubjectOnDate(dateKey, subj);
+  const autoAbsentActive = isPeriodAutoAbsentReached(dateKey, periodObj);
+
   let attendance = {};
   if (window.__fcMode === 'supabase') {
     showToast('กำลังโหลดข้อมูลส่งออก...', 'info', 1000);
-    attendance = await sbGetAttendanceByDate(dateKey) || {};
+    attendance = await sbGetAttendanceByDate(storageKey) || {};
   } else {
-    attendance = lsGetAttendance(dateKey);
+    attendance = lsGetAttendance(storageKey);
   }
 
-  const rows = [['รหัสนักเรียน', 'เลขที่', 'ชื่อ-นามสกุล', 'ห้อง/ชั้น', 'เวลาเข้าเรียน', 'สถานะ', 'หมายเหตุ']];
+  const rows = [['วันที่', 'วิชา', 'รหัสนักเรียน', 'เลขที่', 'ชื่อ-นามสกุล', 'ห้อง/ชั้น', 'เวลาเข้าเรียน', 'สถานะ', 'หมายเหตุ']];
   state.students.forEach(s => {
     const rec = attendance[s.studentId];
-    let statusText = 'ขาด';
-    if (rec) {
-      if (rec.note && rec.note.includes('ลา')) {
-        statusText = rec.note.includes('ลาป่วย') ? 'ลาป่วย' : (rec.note.includes('ลากิจ') ? 'ลากิจ' : 'ลา');
-      } else {
-        statusText = 'มาเรียน';
-      }
+    const st = getEffectiveRecordStatus(rec, autoAbsentActive);
+    let statusText = 'ยังไม่เช็ค';
+    if (st === 'leave') {
+      statusText = rec?.note?.includes('ลาป่วย') ? 'ลาป่วย' : (rec?.note?.includes('ลากิจ') ? 'ลากิจ' : 'ลา');
+    } else if (st === 'late') {
+      statusText = 'มาสาย';
+    } else if (st === 'present') {
+      statusText = 'มาเรียน';
+    } else if (st === 'absent') {
+      statusText = 'ขาดเรียน';
     }
     rows.push([
+      dateKey,
+      rec?.subject || subj,
       s.studentId,
       s.studentNumber || '',
       s.name,
       s.studentClass || 'ม.6/4',
-      rec ? rec.time : '',
+      (rec && st !== 'absent') ? rec.time : '',
       statusText,
       rec ? (rec.note || '') : ''
     ]);
@@ -2039,7 +2717,7 @@ async function exportCSV(dateKey) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `attendance_${dateKey}.csv`;
+  a.download = `attendance_${dateKey}_${subj || 'all'}.csv`;
   a.click();
   URL.revokeObjectURL(url);
   showToast('ส่งออก CSV สำเร็จ', 'success');
@@ -2101,7 +2779,8 @@ function switchPage(page) {
   if (page === 'reports') {
     const dateInput = document.getElementById('report-date');
     if (!dateInput.value) dateInput.value = getTodayKey();
-    loadReport(dateInput.value);
+    const subj = dateInput.value === state.todayKey ? state.activeSubject : null;
+    loadReport(dateInput.value, subj);
   }
 }
 
@@ -2225,10 +2904,13 @@ create table if not exists public.students (
 -- เพิ่มคอลัมน์ photos สำหรับตารางเดิม
 alter table public.students add column if not exists photos jsonb default '[]'::jsonb;
 
--- 2. ตารางการเช็คชื่อเข้าเรียน (Attendance)
+-- 2. ตารางการเช็คชื่อเข้าเรียน (Attendance - รองรับรายคาบ)
 create table if not exists public.attendance (
   id text primary key,
   date_key text not null,
+  period_id text default '',
+  subject text default '',
+  status text default 'present',
   student_id text not null,
   name text not null,
   student_class text default '',
@@ -2238,8 +2920,11 @@ create table if not exists public.attendance (
   note text default ''
 );
 
--- เพิ่มคอลัมน์ note สำหรับตารางเดิม
+-- เพิ่มคอลัมน์เพิ่มเติมสำหรับตารางเดิม
 alter table public.attendance add column if not exists note text default '';
+alter table public.attendance add column if not exists period_id text default '';
+alter table public.attendance add column if not exists subject text default '';
+alter table public.attendance add column if not exists status text default 'present';
 
 -- Index สำหรับค้นหา
 create index if not exists idx_attendance_date_key on public.attendance(date_key);
@@ -2363,6 +3048,9 @@ function handleDemoMode() {
 function initApp() {
   document.getElementById('app').classList.remove('hidden');
   document.getElementById('page-date').textContent = formatDate();
+  ensureActivePeriodInitialized();
+  populateAttendancePeriodControls();
+  startPeriodClockLoop();
   populateStudentPicker();
   renderStudentsGrid();
   updateCounters();
@@ -2374,7 +3062,9 @@ function initApp() {
   startAttendanceCam();
 
   // Set today's date in report
-  document.getElementById('report-date').value = getTodayKey();
+  const reportDateEl = document.getElementById('report-date');
+  if (reportDateEl) reportDateEl.value = getTodayKey();
+  populateReportPeriodPicker(getTodayKey(), state.activeSubject);
   applyCameraMirror();
 }
 
@@ -2462,11 +3152,24 @@ function setupEventListeners() {
   document.getElementById('student-search').addEventListener('input', renderStudentsGrid);
   document.getElementById('add-student-quick-btn').addEventListener('click', () => switchPage('register'));
 
+  // Attendance Subject selector
+  document.getElementById('attendance-subject-select')?.addEventListener('change', (e) => onAttendanceSubjectChange(e.target.value));
+  document.getElementById('reset-auto-period-btn')?.addEventListener('click', resetToAutoPeriod);
+
   // Reports
-  document.getElementById('report-date').addEventListener('change', (e) => loadReport(e.target.value));
+  document.getElementById('report-date').addEventListener('change', (e) => {
+    const newDate = e.target.value || getTodayKey();
+    const subj = populateReportPeriodPicker(newDate, null);
+    loadReport(newDate, subj);
+  });
+  document.getElementById('report-period')?.addEventListener('change', (e) => {
+    const dKey = document.getElementById('report-date').value || getTodayKey();
+    loadReport(dKey, e.target.value);
+  });
   document.getElementById('export-csv-btn').addEventListener('click', () => {
     const dateKey = document.getElementById('report-date').value || getTodayKey();
-    exportCSV(dateKey);
+    const subj = document.getElementById('report-period')?.value || state.activeSubject;
+    exportCSV(dateKey, subj);
   });
 
   // Modals backdrop
@@ -2522,6 +3225,7 @@ async function bootstrap() {
       if (mDot) mDot.style.background = '#3ecf8e';
       await loadStudents();
       await loadTodayAttendance();
+      populateAttendancePeriodControls();
       updateCounters();
       renderStudentsGrid();
     }

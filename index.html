@@ -5,8 +5,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>TAYTAE67676767</title>
-  <meta name="description"
-    content="ระบบเช็คชื่อนักเรียนด้วยการจดจำใบหน้าผ่านเว็บ รวดเร็ว แม่นยำ เชื่อมต่อ Supabase Cloud" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -222,7 +220,8 @@
               <span class="stat-label">เช็คแล้ว</span>
               <span class="stat-num" id="today-present-count">0</span>
             </div>
-            <button class="btn-icon mobile-cloud-btn" id="mobile-connection-btn" title="ตั้งค่าการเชื่อมต่อฐานข้อมูล" aria-label="ตั้งค่าการเชื่อมต่อ">
+            <button class="btn-icon mobile-cloud-btn" id="mobile-connection-btn" title="ตั้งค่าการเชื่อมต่อฐานข้อมูล"
+              aria-label="ตั้งค่าการเชื่อมต่อ">
               <span class="mobile-cloud-dot" id="mobile-cloud-dot"></span>
             </button>
           </div>
@@ -233,6 +232,25 @@
       <section class="page active" id="page-attendance">
         <div class="attendance-layout">
 
+          <!-- Mini Subject Pill Bar -->
+          <div class="subject-compact-bar" id="period-selector-card">
+            <div class="subject-select-group">
+              <span class="subject-label">วิชา</span>
+              <div class="subject-picker-trigger">
+                <span class="subject-picker-text" id="att-subject-display">กำลังโหลด...</span>
+                <svg class="subject-picker-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" stroke-width="2.5">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+                <select id="attendance-subject-select" class="subject-select-overlay"
+                  aria-label="เลือกรายวิชา"></select>
+              </div>
+              <button type="button" class="btn-auto-reset hidden" id="reset-auto-period-btn"
+                title="กลับเป็นวิชาตามตารางตอนนี้">อัตโนมัติ</button>
+            </div>
+            <span class="period-punctuality-pill ontime" id="att-punctuality-pill">ตรงเวลา</span>
+          </div>
+
           <!-- Viewfinder Column -->
           <div class="viewfinder-card">
             <div class="viewfinder-header">
@@ -242,10 +260,12 @@
               </div>
               <div class="hud-telemetry">
                 <span class="hud-chip hud-chip-res">1080P • 30FPS</span>
-                <span class="hud-chip" id="rec-dot-wrap"><span class="rec-dot" id="rec-dot"></span><span class="rec-label">กล้องทำงาน</span></span>
+                <span class="hud-chip" id="rec-dot-wrap"><span class="rec-dot" id="rec-dot"></span><span
+                    class="rec-label">กล้องทำงาน</span></span>
                 <button class="btn-icon" id="switch-facing-btn" title="สลับกล้องหน้า / กล้องหลัง">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z" />
+                    <path
+                      d="M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z" />
                     <path d="M16 11a4 4 0 0 0-6.83-2.83L8 9.34" />
                     <polyline points="8 6 8 9.5 11.5 9.5" />
                     <path d="M8 15a4 4 0 0 0 6.83 2.83L16 16.66" />
@@ -390,7 +410,8 @@
                 <!-- Existing Saved Faces (Preserved when adding more) -->
                 <div id="existing-faces-box" class="existing-faces-box hidden">
                   <div class="existing-faces-header">
-                    <span class="existing-faces-title">ใบหน้าเดิมที่บันทึกไว้ (<span id="existing-faces-count">0</span> ภาพ)</span>
+                    <span class="existing-faces-title">ใบหน้าเดิมที่บันทึกไว้ (<span id="existing-faces-count">0</span>
+                      ภาพ)</span>
                     <span class="existing-faces-badge">คงอยู่ตลอด • เพิ่มต่อได้ไม่จำกัด</span>
                   </div>
                   <div class="existing-faces-grid" id="existing-faces-grid"></div>
@@ -462,7 +483,8 @@
 
               <button class="btn-secondary btn-sm" id="reg-switch-facing-btn" title="สลับกล้องหน้า / กล้องหลัง">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z" />
+                  <path
+                    d="M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z" />
                   <path d="M16 11a4 4 0 0 0-6.83-2.83" />
                   <path d="M8 15a4 4 0 0 0 6.83 2.83" />
                 </svg>
@@ -552,17 +574,24 @@
 
           <!-- Top Filter Bar -->
           <div class="reports-toolbar">
-            <div class="date-picker-wrap">
-              <label for="report-date">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                  <line x1="16" y1="2" x2="16" y2="6" />
-                  <line x1="8" y1="2" x2="8" y2="6" />
-                  <line x1="3" y1="10" x2="21" y2="10" />
-                </svg>
-                <span>เลือกวันที่รายงาน</span>
-              </label>
-              <input type="date" id="report-date" />
+            <div class="reports-filters-group">
+              <div class="date-picker-wrap">
+                <label for="report-date">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                    <line x1="16" y1="2" x2="16" y2="6" />
+                    <line x1="8" y1="2" x2="8" y2="6" />
+                    <line x1="3" y1="10" x2="21" y2="10" />
+                  </svg>
+                  <span>วันที่</span>
+                </label>
+                <input type="date" id="report-date" />
+              </div>
+
+              <div class="period-picker-wrap">
+                <label for="report-period">วิชา</label>
+                <select id="report-period" class="form-select"></select>
+              </div>
             </div>
 
             <div class="reports-toolbar-actions">
@@ -578,19 +607,28 @@
           </div>
 
           <!-- KPI Metric Cards -->
-          <div class="kpi-grid">
+          <div class="kpi-grid kpi-grid-5">
             <div class="kpi-card">
               <div class="kpi-meta">
                 <span class="kpi-label">มาเรียนตรงเวลา</span>
                 <span class="kpi-tag emerald">Present</span>
               </div>
               <div class="kpi-number text-emerald" id="rstat-present">0</div>
-              <div class="kpi-caption">เช็คชื่อผ่านใบหน้าเรียบร้อย</div>
+              <div class="kpi-caption">เช็คชื่อภายใน 5 นาที</div>
             </div>
 
             <div class="kpi-card">
               <div class="kpi-meta">
-                <span class="kpi-label">ลาเรียน (มีหมายเหตุ)</span>
+                <span class="kpi-label">มาสาย (> 5 นาที)</span>
+                <span class="kpi-tag orange">Late</span>
+              </div>
+              <div class="kpi-number text-orange" id="rstat-late">0</div>
+              <div class="kpi-caption">เช็คระหว่าง 5–10 นาที</div>
+            </div>
+
+            <div class="kpi-card">
+              <div class="kpi-meta">
+                <span class="kpi-label">ลาเรียน</span>
                 <span class="kpi-tag amber">Leave</span>
               </div>
               <div class="kpi-number text-amber" id="rstat-leave">0</div>
@@ -599,20 +637,20 @@
 
             <div class="kpi-card">
               <div class="kpi-meta">
-                <span class="kpi-label">ยังไม่พบตัวตน / ขาด</span>
+                <span class="kpi-label">ขาด / เกิน 10 นาที</span>
                 <span class="kpi-tag rose">Absent</span>
               </div>
               <div class="kpi-number text-rose" id="rstat-absent">0</div>
-              <div class="kpi-caption">ยังไม่ปรากฏหน้ากล้องวันนี้</div>
+              <div class="kpi-caption">ขาดอัตโนมัติเมื่อเกิน 10 นาที</div>
             </div>
 
             <div class="kpi-card">
               <div class="kpi-meta">
-                <span class="kpi-label">อัตราการเข้าเรียน</span>
+                <span class="kpi-label">อัตราเข้าเรียน</span>
                 <span class="kpi-tag slate">Rate</span>
               </div>
               <div class="kpi-number text-indigo" id="rstat-rate">0%</div>
-              <div class="kpi-caption">คำนวณจากนักเรียนที่มาเรียน</div>
+              <div class="kpi-caption">คำนวณรวมตรงเวลาและสาย</div>
             </div>
           </div>
 
@@ -742,6 +780,19 @@
           <div class="checkin-student-info">
             <div class="checkin-student-name" id="modal-checkin-name"></div>
             <div class="checkin-student-meta" id="modal-checkin-meta"></div>
+          </div>
+        </div>
+
+        <!-- Status Input -->
+        <div class="form-group">
+          <label for="modal-checkin-status">สถานะการเข้าเรียน</label>
+          <div class="input-wrap">
+            <select id="modal-checkin-status" class="form-select">
+              <option value="present">มาเรียนตรงเวลา</option>
+              <option value="late">มาสาย (เกิน 5 นาที)</option>
+              <option value="leave">ลา (ลาป่วย / ลากิจ)</option>
+              <option value="absent">ขาดเรียน</option>
+            </select>
           </div>
         </div>
 

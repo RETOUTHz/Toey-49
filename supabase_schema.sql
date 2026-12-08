@@ -22,10 +22,13 @@ create table if not exists public.students (
 -- เพิ่มคอลัมน์ photos สำหรับตารางเดิม (รองรับหลายใบหน้าไม่จำกัด)
 alter table public.students add column if not exists photos jsonb default '[]'::jsonb;
 
--- 2. ตารางการเช็คชื่อเข้าเรียน (Attendance)
+-- 2. ตารางการเช็คชื่อเข้าเรียน (Attendance - รองรับรายคาบ)
 create table if not exists public.attendance (
   id text primary key,
   date_key text not null,
+  period_id text default '',
+  subject text default '',
+  status text default 'present',
   student_id text not null,
   name text not null,
   student_class text default '',
@@ -35,8 +38,11 @@ create table if not exists public.attendance (
   note text default ''
 );
 
--- เพิ่มคอลัมน์ note สำหรับตารางเดิม
+-- เพิ่มคอลัมน์เพิ่มเติมสำหรับตารางเดิม
 alter table public.attendance add column if not exists note text default '';
+alter table public.attendance add column if not exists period_id text default '';
+alter table public.attendance add column if not exists subject text default '';
+alter table public.attendance add column if not exists status text default 'present';
 
 -- สร้าง index สำหรับค้นหาตามวันที่และรหัสนักเรียน
 create index if not exists idx_attendance_date_key on public.attendance(date_key);
