@@ -38,6 +38,8 @@ const state = {
   manualPeriodOverride: false,
   autoAbsentDone: {},
   periodTimerInterval: null,
+  allAttendanceCache: null,
+  activeStudentModalId: null,
   modelsLoaded: false,
   mirrorCamera: localStorage.getItem('faceclass_mirror_camera') !== null
     ? localStorage.getItem('faceclass_mirror_camera') === 'true'
@@ -54,7 +56,7 @@ const state = {
 // ==========================================
 function getTodayKey() {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function formatTime(date = new Date()) {
@@ -310,6 +312,10 @@ function lsGetAttMeta(storageDateKey) {
   } catch { return {}; }
 }
 
+function lsGetAllAttMeta() {
+  try { return JSON.parse(localStorage.getItem(LS_ATT_META)) || {}; } catch { return {}; }
+}
+
 function lsSaveAttMeta(storageDateKey, studentId, meta) {
   try {
     const all = JSON.parse(localStorage.getItem(LS_ATT_META)) || {};
@@ -326,7 +332,7 @@ function lsDeleteAttMeta(storageDateKey, studentId) {
       delete all[storageDateKey][studentId];
       localStorage.setItem(LS_ATT_META, JSON.stringify(all));
     }
-  } catch {}
+  } catch { }
 }
 
 function lsGetStudentPhotosCache() {
@@ -385,15 +391,17 @@ function lsGetAttendance(dateKey) {
 }
 
 function lsSaveAttendanceRecord(dateKey, studentId, record) {
+  state.allAttendanceCache = null;
   try {
     const all = JSON.parse(localStorage.getItem(LS_ATTENDANCE)) || {};
     if (!all[dateKey]) all[dateKey] = {};
     all[dateKey][studentId] = record;
     localStorage.setItem(LS_ATTENDANCE, JSON.stringify(all));
-  } catch(e) { console.error(e); }
+  } catch (e) { console.error(e); }
 }
 
 function lsDeleteAttendanceRecord(dateKey, studentId) {
+  state.allAttendanceCache = null;
   try {
     const all = JSON.parse(localStorage.getItem(LS_ATTENDANCE)) || {};
     const { isEthics, baseDateKey } = parseEthicsLegacyKey(dateKey);
@@ -408,7 +416,7 @@ function lsDeleteAttendanceRecord(dateKey, studentId) {
     if (changed) {
       localStorage.setItem(LS_ATTENDANCE, JSON.stringify(all));
     }
-  } catch(e) { console.error('lsDeleteAttendanceRecord error:', e); }
+  } catch (e) { console.error('lsDeleteAttendanceRecord error:', e); }
 }
 
 function lsGetAllAttendance() {
@@ -483,14 +491,139 @@ async function sbGetStudents() {
   }));
 }
 
+async function checkAttendanceSchemaSupport() {
+  if (window.__fcMode !== 'supabase' || !window.__fcSupabase) return [];
+  const client = window.__fcSupabase;
+  if (!window.__fcMissingAttCols) window.__fcMissingAttCols = new Set();
+
+  const colsToCheck = ['period_id', 'subject', 'status', 'note'];
+  const { error: probeErr } = await client.from('attendance').select(colsToCheck.join(',')).limit(1);
+  if (!probeErr) {
+    colsToCheck.forEach(c => window.__fcMissingAttCols.delete(c));
+    return [];
+  }
+
+  const missing = [];
+  await Promise.all(colsToCheck.map(async col => {
+    const { error } = await client.from('attendance').select(col).limit(1);
+    if (error && (error.code === '42703' || (error.message || '').toLowerCase().includes(col))) {
+      window.__fcMissingAttCols.add(col);
+      missing.push(col);
+    } else if (!error) {
+      window.__fcMissingAttCols.delete(col);
+    }
+  }));
+
+  if (missing.length > 0 && !window.__fcSchemaWarnShown) {
+    window.__fcSchemaWarnShown = true;
+    showToast(
+      `Supabase ยังขาดคอลัมน์ (${missing.join(', ')}) • บันทึกเข้าออกได้ปกติ แต่แนะนำรัน SQL ในเมนู Supabase`,
+      'warning',
+      6500
+    );
+  }
+  return missing;
+}
+
+function buildRecoveredRecordFromMeta(storageDateKey, sid, meta) {
+  const student = (state.students || []).find(s => String(s.studentId) === String(sid));
+  const datePart = String(storageDateKey || '').split('__')[0] || '';
+  const subjPart = meta.subject || (String(storageDateKey || '').includes('__') ? String(storageDateKey).split('__').slice(1).join('__') : LEGACY_DEFAULT_SUBJECT);
+  const slot = /^\d{4}-\d{2}-\d{2}$/.test(datePart) ? getSlotForSubjectOnDate(datePart, subjPart) : null;
+  const fallbackTime = meta.time || (slot?.start ? `${slot.start}:00` : (meta.status === 'late' ? 'มาสาย' : '08:00:00'));
+  const fallbackTs = /^\d{4}-\d{2}-\d{2}$/.test(datePart) && /^\d{2}:\d{2}/.test(fallbackTime)
+    ? `${datePart}T${fallbackTime.length === 5 ? fallbackTime + ':00' : fallbackTime}+07:00`
+    : new Date().toISOString();
+
+  return {
+    name: student ? student.name : `รหัส ${sid}`,
+    studentId: String(sid),
+    studentClass: student ? (student.studentClass || 'ม.6/4') : 'ม.6/4',
+    time: fallbackTime,
+    timestamp: fallbackTs,
+    photoUrl: student ? (student.photoUrl || '') : '',
+    note: meta.note || 'ซิงค์จากข้อมูลในเครื่อง',
+    status: meta.status || 'present',
+    subject: subjPart,
+    periodId: meta.periodId || slot?.id || ''
+  };
+}
+
+async function syncLocalAttendanceToSupabase() {
+  if (window.__fcMode !== 'supabase' || !window.__fcSupabase) return 0;
+  const client = window.__fcSupabase;
+  if (!window.__fcSyncedIds) window.__fcSyncedIds = new Set();
+
+  const { data: existingRows, error } = await client.from('attendance').select('id');
+  if (error) {
+    console.warn('syncLocalAttendanceToSupabase select ids error:', error);
+    return 0;
+  }
+  (existingRows || []).forEach(r => window.__fcSyncedIds.add(r.id));
+
+  const allLocal = lsGetAllAttendance();
+  const allMeta = lsGetAllAttMeta();
+  const allKeys = Array.from(new Set([...Object.keys(allLocal), ...Object.keys(allMeta)]));
+  let syncedCount = 0;
+
+  for (const storageKey of allKeys) {
+    const dayLocal = allLocal[storageKey] || {};
+    const dayMeta = allMeta[storageKey] || {};
+    const sids = Array.from(new Set([...Object.keys(dayLocal), ...Object.keys(dayMeta)]));
+
+    for (const sid of sids) {
+      const rowId = `${storageKey}_${sid}`;
+      if (window.__fcSyncedIds.has(rowId)) continue;
+
+      const localRec = dayLocal[sid];
+      const meta = dayMeta[sid];
+      let recordToPush = null;
+
+      if (localRec && localRec.status !== 'absent') {
+        recordToPush = localRec;
+      } else if (meta && (meta.status === 'present' || meta.status === 'late' || meta.status === 'leave')) {
+        recordToPush = buildRecoveredRecordFromMeta(storageKey, sid, meta);
+      }
+
+      if (!recordToPush) continue;
+      try {
+        await sbSaveAttendance(storageKey, sid, recordToPush);
+        window.__fcSyncedIds.add(rowId);
+        syncedCount++;
+      } catch (e) {
+        console.warn('syncLocalAttendanceToSupabase item failed:', rowId, e);
+      }
+    }
+  }
+
+  if (syncedCount > 0) {
+    showToast(`ซิงค์ข้อมูลเช็คชื่อที่ค้างในเครื่องขึ้น Supabase แล้ว ${syncedCount} รายการ`, 'success', 4000);
+  }
+  return syncedCount;
+}
+
 async function sbSaveAttendance(storageDateKey, studentId, record) {
+  state.allAttendanceCache = null;
   lsSaveAttMeta(storageDateKey, studentId, {
     status: record.status || 'present',
     subject: record.subject || '',
-    periodId: record.periodId || ''
+    periodId: record.periodId || '',
+    note: record.note || '',
+    time: record.time || ''
   });
+  // Always keep a full local backup so check-ins never get lost if Supabase fails or lacks columns
+  lsSaveAttendanceRecord(storageDateKey, studentId, record);
+
   if (window.__fcMode !== 'supabase') return;
   const client = window.__fcSupabase;
+  if (!window.__fcMissingAttCols) window.__fcMissingAttCols = new Set();
+
+  // If Supabase lacks BOTH status and note columns, do not push synthetic 'absent' rows
+  // because they would read back as present check-ins in Table Editor and on other devices.
+  if (record.status === 'absent' && window.__fcMissingAttCols.has('status') && window.__fcMissingAttCols.has('note')) {
+    return;
+  }
+
   const toSave = {
     id: `${storageDateKey}_${studentId}`,
     date_key: storageDateKey,
@@ -506,38 +639,55 @@ async function sbSaveAttendance(storageDateKey, studentId, record) {
     note: record.note || ''
   };
 
-  let { error } = await client.from('attendance').upsert(toSave, { onConflict: 'id' });
-  // Backward compatibility if remote Supabase schema lacks newer columns
-  if (error && error.message) {
-    const msg = error.message.toLowerCase();
-    let stripped = false;
-    ['note', 'period_id', 'subject', 'status'].forEach(col => {
-      if (msg.includes(col)) {
+  // Strip columns already known to be absent in remote Supabase schema
+  window.__fcMissingAttCols.forEach(col => { delete toSave[col]; });
+
+  const optionalCols = ['note', 'period_id', 'subject', 'status', 'photo_url', 'student_class'];
+  let error = null;
+
+  for (let attempt = 0; attempt < optionalCols.length + 1; attempt++) {
+    if (record.status === 'absent' && !('status' in toSave) && !('note' in toSave)) {
+      return;
+    }
+    const res = await client.from('attendance').upsert(toSave, { onConflict: 'id' });
+    error = res.error;
+    if (!error) break;
+
+    const msg = (error.message || '').toLowerCase();
+    let strippedAny = false;
+    optionalCols.forEach(col => {
+      if (col in toSave && msg.includes(col)) {
         delete toSave[col];
-        stripped = true;
+        window.__fcMissingAttCols.add(col);
+        strippedAny = true;
       }
     });
-    if (stripped) {
-      const retry = await client.from('attendance').upsert(toSave, { onConflict: 'id' });
-      error = retry.error;
-    } else if (msg.includes('column')) {
-      // Generic column fallback
-      delete toSave.period_id;
-      delete toSave.subject;
-      delete toSave.status;
-      const retry = await client.from('attendance').upsert(toSave, { onConflict: 'id' });
-      error = retry.error;
+
+    if (!strippedAny && (msg.includes('column') || msg.includes('schema cache'))) {
+      ['note', 'period_id', 'subject', 'status'].forEach(col => {
+        if (col in toSave) {
+          delete toSave[col];
+          window.__fcMissingAttCols.add(col);
+          strippedAny = true;
+        }
+      });
     }
+
+    if (!strippedAny) break;
   }
+
   if (error) {
     console.error('sbSaveAttendance error:', error);
     throw new Error(error.message || 'บันทึกการเช็คชื่อลง Supabase ไม่สำเร็จ');
   }
+  if (!window.__fcSyncedIds) window.__fcSyncedIds = new Set();
+  window.__fcSyncedIds.add(`${storageDateKey}_${studentId}`);
 }
 
 async function sbGetAttendanceByDate(storageDateKey) {
   if (window.__fcMode !== 'supabase') return null;
   const client = window.__fcSupabase;
+  if (!window.__fcSyncedIds) window.__fcSyncedIds = new Set();
   const { isEthics, baseDateKey } = parseEthicsLegacyKey(storageDateKey);
   const queryKeys = isEthics ? [baseDateKey, `${baseDateKey}__ethics`, storageDateKey] : [storageDateKey];
 
@@ -556,15 +706,19 @@ async function sbGetAttendanceByDate(storageDateKey) {
   const metaMap = isEthics
     ? { ...lsGetAttMeta(baseDateKey), ...lsGetAttMeta(`${baseDateKey}__ethics`), ...lsGetAttMeta(storageDateKey) }
     : lsGetAttMeta(storageDateKey);
+  const localBackup = lsGetAttendance(storageDateKey) || {};
 
   const result = {};
   orderedData.forEach(d => {
+    window.__fcSyncedIds.add(d.id || `${d.date_key}_${d.student_id}`);
     const meta = metaMap[d.student_id] || {};
-    const note = d.note || '';
-    let status = d.status || meta.status || '';
+    const localRec = localBackup[d.student_id] || {};
+    const note = d.note || meta.note || localRec.note || '';
+    let status = d.status || meta.status || localRec.status || '';
     if (!status) {
-      if (note.includes('ขาดอัตโนมัติ')) status = 'absent';
-      else if (note.includes('ลา')) status = 'leave';
+      if (note.includes('ไม่เช็คเวลาเรียน')) status = 'late_absent';
+      else if (note.includes('ขาดอัตโนมัติ')) status = 'absent';
+      else if (isLeaveNote(note)) status = 'leave';
       else if (note.includes('สาย')) status = 'late';
       else status = 'present';
     }
@@ -577,16 +731,53 @@ async function sbGetAttendanceByDate(storageDateKey) {
       photoUrl: d.photo_url,
       note: note,
       status: status,
-      subject: d.subject || meta.subject || (isEthics ? LEGACY_DEFAULT_SUBJECT : ''),
-      periodId: d.period_id || meta.periodId || (isEthics ? 'ethics' : '')
+      subject: d.subject || meta.subject || localRec.subject || (isEthics ? LEGACY_DEFAULT_SUBJECT : ''),
+      periodId: d.period_id || meta.periodId || localRec.periodId || (isEthics ? 'ethics' : '')
     };
   });
+
+  const unsyncedToPush = [];
+
+  // Recover any local backup records that failed to sync to Supabase earlier
+  Object.keys(localBackup).forEach(sid => {
+    const rec = localBackup[sid];
+    if (!result[sid] && rec && rec.status !== 'absent') {
+      result[sid] = rec;
+      const rowId = `${storageDateKey}_${sid}`;
+      if (!window.__fcSyncedIds.has(rowId)) {
+        unsyncedToPush.push({ sid, rec });
+      }
+    }
+  });
+
+  // Recover any check-in metadata saved in this browser before sbSaveAttendance failed
+  Object.keys(metaMap).forEach(sid => {
+    const meta = metaMap[sid];
+    if (!result[sid] && meta && (meta.status === 'present' || meta.status === 'late' || meta.status === 'leave')) {
+      const recoveredRec = buildRecoveredRecordFromMeta(storageDateKey, sid, meta);
+      result[sid] = recoveredRec;
+      const rowId = `${storageDateKey}_${sid}`;
+      if (!window.__fcSyncedIds.has(rowId)) {
+        unsyncedToPush.push({ sid, rec: recoveredRec });
+      }
+    }
+  });
+
+  // Push recovered local records up to Supabase so they become visible in Supabase too
+  if (unsyncedToPush.length > 0) {
+    Promise.all(
+      unsyncedToPush.map(item => sbSaveAttendance(storageDateKey, item.sid, item.rec).catch(() => { }))
+    );
+  }
+
   return result;
 }
 
 async function sbDeleteAttendance(storageDateKey, studentId) {
+  state.allAttendanceCache = null;
   const { isEthics, baseDateKey } = parseEthicsLegacyKey(storageDateKey);
   lsDeleteAttMeta(storageDateKey, studentId);
+  lsDeleteAttendanceRecord(storageDateKey, studentId);
   if (isEthics) {
     lsDeleteAttMeta(baseDateKey, studentId);
     lsDeleteAttMeta(`${baseDateKey}__ethics`, studentId);
@@ -856,7 +1047,7 @@ function updatePeriodPunctualityBanner() {
     pill.textContent = `สาย ${formatCountdownMMSS(remainAbsentSec)}`;
   } else {
     pill.classList.add('absent');
-    pill.textContent = `ขาดอัตโนมัติ`;
+    pill.textContent = `เลย 10 นาที (ไม่เช็คเวลา)`;
     autoMarkAbsentForActivePeriod();
   }
 }
@@ -1000,10 +1191,10 @@ async function recordAttendance(student) {
   const now = new Date();
   const timeStr = getCurrentTimeHMS(now);
   const punctuality = evaluatePunctuality(state.activePeriod, timeStr);
-  const status = punctuality.status;
+  const status = punctuality.status === 'absent' ? 'late_absent' : punctuality.status;
   const note = status === 'late'
     ? `มาสาย (${punctuality.lateMinutes} นาที)`
-    : (status === 'absent' ? 'ขาดอัตโนมัติ (เกิน 10 นาที)' : '');
+    : (status === 'late_absent' ? `มาสายเกิน 10 นาที (${punctuality.lateMinutes} นาที • ไม่เช็คเวลาเรียน)` : '');
 
   const record = {
     name: student.name,
@@ -1072,6 +1263,12 @@ window.removeAttendanceAction = async (studentId, dateKey = null, subjectKey = n
     const reportPeriodSelect = document.getElementById('report-period');
     if (reportDateInput && reportDateInput.value === dKey && (!reportPeriodSelect || reportPeriodSelect.value === subj)) {
       loadReport(dKey, subj);
+    }
+    if (state.activeStudentModalId && !document.getElementById('student-attendance-modal')?.classList.contains('hidden')) {
+      renderStudentModalContent(true);
+    }
+    if (state.currentPage === 'students') {
+      renderStudentsAnalytics(true);
     }
 
     showToast(`เอาชื่อ "${studentName}" ออกจากการเช็คชื่อแล้ว`, 'success');
@@ -1400,128 +1597,131 @@ async function startAttendanceDetection() {
               // Quality check 1: Proportional minimum face resolution
               const isTooSmall = w < minFace || h < minFace;
 
-    // Quality check 2: Frontal face alignment
-    const alignment = checkFaceAlignment(detection);
-    const isFrontal = alignment.isFacingCamera;
+              // Quality check 2: Frontal face alignment
+              const alignment = checkFaceAlignment(detection);
+              const isFrontal = alignment.isFacingCamera;
 
-    let primaryColor = '#dc2626'; // Default red
-    let tagText = 'กำลังสแกน...';
-    let scoreText = '';
+              let primaryColor = '#dc2626'; // Default red
+              let tagText = 'กำลังสแกน...';
+              let scoreText = '';
 
-    if (isTooSmall) {
-      primaryColor = '#0284c7'; // Sky blue
-      tagText = 'ขยับเข้าใกล้กล้องอีกนิด';
-      state.verification.consecutiveCount = 0;
-      state.verification.studentId = null;
-    } else if (!isFrontal) {
-      primaryColor = '#f59e0b'; // Amber warning
-      tagText = 'กรุณามองตรงไปที่กล้อง';
-      state.verification.consecutiveCount = 0;
-      state.verification.studentId = null;
-    } else {
-      // Face is clear and frontal -> Run high-precision biometric matching
-      const match = findHighPrecisionMatch(detection.descriptor);
-
-      if (match && match.isQualified) {
-        const student = match.student;
-        const existingRec = state.todayAttendance[student.studentId];
-        const livePunctuality = evaluatePunctuality(state.activePeriod, getCurrentTimeHMS(new Date()));
-
-        // Multi-frame temporal consensus verification
-        if (state.verification.studentId === student.studentId) {
-          state.verification.consecutiveCount++;
-        } else {
-          state.verification.studentId = student.studentId;
-          state.verification.consecutiveCount = 1;
-        }
-
-        if (existingRec && existingRec.status !== 'absent') {
-          // Already recorded attendance for this period
-          const isLateRec = existingRec.status === 'late';
-          primaryColor = isLateRec ? '#f59e0b' : '#16a34a';
-          tagText = `${student.name} (${isLateRec ? 'สาย' : 'เช็คแล้ว'})`;
-          scoreText = `${match.confidence}% ยืนยัน`;
-          showRecognitionResult(student, match.distance, existingRec);
-        } else if (livePunctuality.status === 'absent') {
-          // Over 10 minutes -> Auto-absent, do not check in as present/late
-          primaryColor = '#dc2626';
-          tagText = `เกิน 10 นาที • ${student.name} (ขาดอัตโนมัติ)`;
-          scoreText = `${match.confidence}%`;
-          showRecognitionResult(student, match.distance, { status: 'absent', time: getCurrentTimeHMS() });
-          autoMarkAbsentForActivePeriod();
-        } else if (state.verification.consecutiveCount >= REQUIRED_CONSECUTIVE_FRAMES) {
-          // Confirmed across multiple consecutive frames!
-          const isLateNow = livePunctuality.status === 'late';
-          primaryColor = isLateNow ? '#f59e0b' : '#16a34a';
-          tagText = `${isLateNow ? '⏱ สาย:' : '✓'} ${student.name}`;
-          scoreText = `${match.confidence}% ยืนยัน`;
-          showRecognitionResult(student, match.distance, { status: livePunctuality.status, time: getCurrentTimeHMS() });
-
-          // Record attendance (cooldown 10s per student)
-          const now = Date.now();
-          if (!state.recognitionCooldown[student.studentId] ||
-              now - state.recognitionCooldown[student.studentId] > 10000) {
-            state.recognitionCooldown[student.studentId] = now;
-            recordAttendance(student).then(record => {
-              addTodayEntry(student, record);
-              updateCounters();
-              if (record.status === 'late') {
-                showToast(`⏱ ${student.name} มาสาย (${record.note || 'เกิน 5 นาที'}) • ${record.time}`, 'warning');
+              if (isTooSmall) {
+                primaryColor = '#0284c7'; // Sky blue
+                tagText = 'ขยับเข้าใกล้กล้องอีกนิด';
+                state.verification.consecutiveCount = 0;
+                state.verification.studentId = null;
+              } else if (!isFrontal) {
+                primaryColor = '#f59e0b'; // Amber warning
+                tagText = 'กรุณามองตรงไปที่กล้อง';
+                state.verification.consecutiveCount = 0;
+                state.verification.studentId = null;
               } else {
-                showToast(`✓ ${student.name} เช็คชื่อเข้าเรียนตรงเวลา (${record.time})`, 'success');
+                // Face is clear and frontal -> Run high-precision biometric matching
+                const match = findHighPrecisionMatch(detection.descriptor);
+
+                if (match && match.isQualified) {
+                  const student = match.student;
+                  const existingRec = state.todayAttendance[student.studentId];
+                  const livePunctuality = evaluatePunctuality(state.activePeriod, getCurrentTimeHMS(new Date()));
+
+                  // Multi-frame temporal consensus verification
+                  if (state.verification.studentId === student.studentId) {
+                    state.verification.consecutiveCount++;
+                  } else {
+                    state.verification.studentId = student.studentId;
+                    state.verification.consecutiveCount = 1;
+                  }
+
+                  if (existingRec && existingRec.status !== 'absent') {
+                    // Already recorded attendance for this period (including late_absent)
+                    const isNoCreditRec = existingRec.status === 'late_absent';
+                    const isLateRec = existingRec.status === 'late';
+                    primaryColor = isNoCreditRec ? '#dc2626' : (isLateRec ? '#f59e0b' : '#16a34a');
+                    tagText = `${student.name} (${isNoCreditRec ? 'เช็คแล้ว • ไม่เช็คเวลา' : (isLateRec ? 'สาย' : 'เช็คแล้ว')})`;
+                    scoreText = `${match.confidence}% ยืนยัน`;
+                    showRecognitionResult(student, match.distance, existingRec);
+                  } else if (state.verification.consecutiveCount >= REQUIRED_CONSECUTIVE_FRAMES) {
+                    // Confirmed across multiple consecutive frames (even >10 min late: check in without class time credit)
+                    const isNoCreditNow = livePunctuality.status === 'absent';
+                    const isLateNow = livePunctuality.status === 'late';
+                    const effectiveLiveStatus = isNoCreditNow ? 'late_absent' : livePunctuality.status;
+                    primaryColor = isNoCreditNow ? '#dc2626' : (isLateNow ? '#f59e0b' : '#16a34a');
+                    tagText = isNoCreditNow
+                      ? `⚠ เช็คแล้ว (ไม่เช็คเวลา): ${student.name}`
+                      : `${isLateNow ? '⏱ สาย:' : '✓'} ${student.name}`;
+                    scoreText = `${match.confidence}% ยืนยัน`;
+                    showRecognitionResult(student, match.distance, { status: effectiveLiveStatus, time: getCurrentTimeHMS() });
+
+                    // Record attendance (cooldown 10s per student)
+                    const now = Date.now();
+                    if (!state.recognitionCooldown[student.studentId] ||
+                      now - state.recognitionCooldown[student.studentId] > 10000) {
+                      state.recognitionCooldown[student.studentId] = now;
+                      recordAttendance(student).then(record => {
+                        addTodayEntry(student, record);
+                        updateCounters();
+                        if (record.status === 'late_absent') {
+                          showToast(`⚠ ${student.name} เช็คชื่อแล้ว แต่มาสายเกิน 10 นาที (ไม่เช็คเวลาเรียน) • ${record.time}`, 'warning', 4500);
+                        } else if (record.status === 'late') {
+                          showToast(`⏱ ${student.name} มาสาย (${record.note || 'เกิน 5 นาที'}) • ${record.time}`, 'warning');
+                        } else {
+                          showToast(`✓ ${student.name} เช็คชื่อเข้าเรียนตรงเวลา (${record.time})`, 'success');
+                        }
+                      }).catch(err => {
+                        console.error('recordAttendance failed:', err);
+                        showToast('บันทึกข้อมูลลง Supabase ไม่สำเร็จ (สำรองไว้ในเครื่องแล้ว): ' + err.message, 'warning', 4500);
+                      });
+                    }
+                  } else {
+                    // Intermediate verification step (e.g. frame 1/2) -> Amber feedback
+                    primaryColor = '#f59e0b';
+                    tagText = `กำลังยืนยัน: ${student.name} (${state.verification.consecutiveCount}/${REQUIRED_CONSECUTIVE_FRAMES})`;
+                    scoreText = `${match.confidence}%`;
+                  }
+                } else {
+                  // Unknown, distance too large, or ambiguous match
+                  state.verification.consecutiveCount = 0;
+                  state.verification.studentId = null;
+                  primaryColor = '#dc2626';
+                  tagText = (match && match.reason === 'ambiguous_margin') ? 'กำลังประมวลผล (กรุณานิ่ง)' : 'ไม่พบข้อมูลใบหน้า';
+                  scoreText = '';
+                  showUnknownResult();
+                }
               }
-            });
-          }
-        } else {
-          // Intermediate verification step (e.g. frame 1/2) -> Amber feedback
-          primaryColor = '#f59e0b';
-          tagText = `กำลังยืนยัน: ${student.name} (${state.verification.consecutiveCount}/${REQUIRED_CONSECUTIVE_FRAMES})`;
-          scoreText = `${match.confidence}%`;
-        }
-      } else {
-        // Unknown, distance too large, or ambiguous match
-        state.verification.consecutiveCount = 0;
-        state.verification.studentId = null;
-        primaryColor = '#dc2626';
-        tagText = (match && match.reason === 'ambiguous_margin') ? 'กำลังประมวลผล (กรุณานิ่ง)' : 'ไม่พบข้อมูลใบหน้า';
-        scoreText = '';
-        showUnknownResult();
-      }
-    }
 
-    // Precision FaceID-style rounded corner reticles
-    const radius = 10;
-    const cornerLen = Math.min(22, w * 0.28);
-    ctx.strokeStyle = primaryColor;
-    ctx.lineWidth = 3;
+              // Precision FaceID-style rounded corner reticles
+              const radius = 10;
+              const cornerLen = Math.min(22, w * 0.28);
+              ctx.strokeStyle = primaryColor;
+              ctx.lineWidth = 3;
 
-    // TL
-    ctx.beginPath();
-    ctx.moveTo(x, y + cornerLen);
-    ctx.arcTo(x, y, x + cornerLen, y, radius);
-    ctx.lineTo(x + cornerLen, y);
-    ctx.stroke();
+              // TL
+              ctx.beginPath();
+              ctx.moveTo(x, y + cornerLen);
+              ctx.arcTo(x, y, x + cornerLen, y, radius);
+              ctx.lineTo(x + cornerLen, y);
+              ctx.stroke();
 
-    // TR
-    ctx.beginPath();
-    ctx.moveTo(x + w - cornerLen, y);
-    ctx.arcTo(x + w, y, x + w, y + cornerLen, radius);
-    ctx.lineTo(x + w, y + cornerLen);
-    ctx.stroke();
+              // TR
+              ctx.beginPath();
+              ctx.moveTo(x + w - cornerLen, y);
+              ctx.arcTo(x + w, y, x + w, y + cornerLen, radius);
+              ctx.lineTo(x + w, y + cornerLen);
+              ctx.stroke();
 
-    // BR
-    ctx.beginPath();
-    ctx.moveTo(x + w, y + h - cornerLen);
-    ctx.arcTo(x + w, y + h, x + w - cornerLen, y + h, radius);
-    ctx.lineTo(x + w - cornerLen, y + h);
-    ctx.stroke();
+              // BR
+              ctx.beginPath();
+              ctx.moveTo(x + w, y + h - cornerLen);
+              ctx.arcTo(x + w, y + h, x + w - cornerLen, y + h, radius);
+              ctx.lineTo(x + w - cornerLen, y + h);
+              ctx.stroke();
 
-    // BL
-    ctx.beginPath();
-    ctx.moveTo(x + cornerLen, y + h);
-    ctx.arcTo(x, y + h, x, y + h - cornerLen, radius);
-    ctx.lineTo(x, y + h - cornerLen);
-    ctx.stroke();
+              // BL
+              ctx.beginPath();
+              ctx.moveTo(x + cornerLen, y + h);
+              ctx.arcTo(x, y + h, x, y + h - cornerLen, radius);
+              ctx.lineTo(x, y + h - cornerLen);
+              ctx.stroke();
 
               // Floating Studio Biometric Pill Tag (clamped inside frame)
               ctx.font = '600 13px Prompt, sans-serif';
@@ -1587,7 +1787,7 @@ function showRecognitionResult(student, distance, overrideRec = null) {
   el.classList.remove('hidden', 'fail', 'success', 'late');
   if (st === 'absent') {
     el.classList.add('fail');
-  } else if (st === 'late') {
+  } else if (st === 'late' || st === 'late_absent') {
     el.classList.add('late');
   } else {
     el.classList.add('success');
@@ -1600,7 +1800,9 @@ function showRecognitionResult(student, distance, overrideRec = null) {
 
   document.getElementById('result-name').textContent = student.name;
   const subj = state.activeSubject || state.activePeriod?.subject || '';
-  if (st === 'absent') {
+  if (st === 'late_absent') {
+    document.getElementById('result-status').textContent = `เช็คชื่อแล้ว (ไม่เช็คเวลาเรียน) • ${rec?.time || ''} (${subj})`;
+  } else if (st === 'absent') {
     document.getElementById('result-status').textContent = `เกิน 10 นาที • ขาดอัตโนมัติ (${subj})`;
   } else if (st === 'late') {
     document.getElementById('result-status').textContent = `มาสาย • ${rec?.time || ''} (${subj})`;
@@ -1682,17 +1884,20 @@ function renderRecentCheckIns() {
       studentNumber: '',
       photoUrl: rec.photoUrl || ''
     };
+    const isNoCredit = rec.status === 'late_absent';
     const isLate = rec.status === 'late';
-    const statusTag = isLate
-      ? `<span class="recent-status-badge late">สาย</span>`
-      : `<span class="recent-status-badge ontime">ตรงเวลา</span>`;
+    const statusTag = isNoCredit
+      ? `<span class="recent-status-badge no-credit">ไม่เช็คเวลา</span>`
+      : (isLate
+        ? `<span class="recent-status-badge late">สาย</span>`
+        : `<span class="recent-status-badge ontime">ตรงเวลา</span>`);
 
     return `
       <div class="recent-chip" id="entry-${student.studentId}">
         <div class="recent-avatar">
           ${student.photoUrl
-            ? `<img src="${student.photoUrl}" alt="${student.name}">`
-            : `<span>${student.studentNumber ? '#' + student.studentNumber : initials(student.name)}</span>`}
+        ? `<img src="${student.photoUrl}" alt="${student.name}">`
+        : `<span>${student.studentNumber ? '#' + student.studentNumber : initials(student.name)}</span>`}
         </div>
         <div class="recent-info">
           <div class="recent-name" title="${student.name}">
@@ -1964,8 +2169,8 @@ function renderExistingFaces() {
     return `
       <div class="existing-face-thumb" title="${photo ? `ใบหน้าเดิม #${idx + 1}` : `ข้อมูลใบหน้า AI เดิม #${idx + 1} (บันทึกไว้ก่อนหน้า)`}">
         ${photo
-          ? `<img src="${photo}" alt="ใบหน้าเดิม #${idx + 1}">`
-          : `<div class="legacy-face-placeholder">
+        ? `<img src="${photo}" alt="ใบหน้าเดิม #${idx + 1}">`
+        : `<div class="legacy-face-placeholder">
                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
                  <circle cx="12" cy="7" r="4"/>
@@ -2126,7 +2331,7 @@ window.startRegisterForStudent = (studentId) => {
 
 window.handleCardClick = (event, studentId) => {
   if (event.target.closest('button')) return;
-  startRegisterForStudent(studentId);
+  openStudentAttendanceModal(studentId);
 };
 
 async function saveNewStudent() {
@@ -2184,7 +2389,7 @@ async function saveNewStudent() {
     updateCaptureThumbnails();
 
     showToast(`บันทึกใบหน้าของ ${name} เรียบร้อยแล้ว (รวมทั้งหมด ${mergedDescriptors.length} ใบหน้า)`, 'success', 3000);
-  } catch(e) {
+  } catch (e) {
     showToast('เกิดข้อผิดพลาด: ' + e.message, 'error');
   } finally {
     const totalCount = state.existingDescriptors.length + state.capturedDescriptors.length;
@@ -2212,8 +2417,9 @@ function clearRegisterForm() {
 // STUDENTS PAGE
 // ==========================================
 function renderStudentsGrid() {
-  const grid = document.getElementById('students-grid');
-  if (!grid) return;
+  const tbody = document.getElementById('students-grid');
+  const emptyEl = document.getElementById('students-empty');
+  if (!tbody) return;
   const query = document.getElementById('student-search')?.value?.toLowerCase().trim() || '';
   const filtered = state.students.filter(s =>
     (s.name || '').toLowerCase().includes(query) ||
@@ -2229,93 +2435,98 @@ function renderStudentsGrid() {
   }
 
   if (filtered.length === 0) {
-    grid.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-icon-wrap">
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
-            <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/>
-            <circle cx="9" cy="7" r="4"/>
-            <path d="M23 21v-2a4 4 0 00-3-3.87"/>
-            <path d="M16 3.13a4 4 0 010 7.75"/>
-          </svg>
-        </div>
-        <h3>${query ? 'ไม่พบนักเรียนที่ค้นหา' : 'ยังไม่มีข้อมูลนักเรียน'}</h3>
-        <p>${query ? 'กรุณาลองค้นหาด้วยชื่อ, เลขที่ หรือรหัสนักเรียน' : 'กำลังโหลดรายชื่อนักเรียน ม.6/4...'}</p>
-      </div>`;
+    tbody.innerHTML = '';
+    if (emptyEl) {
+      emptyEl.classList.remove('hidden');
+      const h3 = emptyEl.querySelector('h3');
+      const p = emptyEl.querySelector('p');
+      if (h3) h3.textContent = query ? 'ไม่พบนักเรียนที่ค้นหา' : 'ยังไม่มีข้อมูลนักเรียน';
+      if (p) p.textContent = query ? 'กรุณาลองค้นหาด้วยชื่อ, เลขที่ หรือรหัสนักเรียน' : 'กำลังโหลดรายชื่อนักเรียน ม.6/4...';
+    }
     return;
   }
 
-  grid.innerHTML = filtered.map(s => {
-    const faceCount = s.descriptors ? s.descriptors.length : 0;
-    const hasFace = faceCount > 0;
-    const photosArr = Array.isArray(s.photos) && s.photos.length > 0
-      ? s.photos
-      : (s.photoUrl ? [s.photoUrl] : []);
+    emptyEl?.classList.add('hidden');
+    tbody.innerHTML = filtered.map(s => {
+      const faceCount = s.descriptors ? s.descriptors.length : 0;
+      const hasFace = faceCount > 0;
+      const photosArr = Array.isArray(s.photos) && s.photos.length > 0
+        ? s.photos
+        : (s.photoUrl ? [s.photoUrl] : []);
 
-    let facesStripHtml = '';
-    if (hasFace) {
-      const thumbs = [];
-      for (let i = 0; i < faceCount; i++) {
-        const src = photosArr[i] || (i === 0 ? s.photoUrl : '');
-        if (src) {
-          thumbs.push(`<div class="face-mini-thumb" title="ใบหน้า #${i + 1}"><img src="${src}" alt="ใบหน้า ${i + 1}"></div>`);
-        } else {
-          thumbs.push(`<div class="face-mini-thumb face-mini-legacy" title="รหัสใบหน้า AI เดิม #${i + 1}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>${i + 1}</span></div>`);
+      let facesStripHtml = '<span class="text-muted" style="font-size:0.75rem;">—</span>';
+      if (hasFace) {
+        const thumbs = [];
+        for (let i = 0; i < faceCount; i++) {
+          const src = photosArr[i] || (i === 0 ? s.photoUrl : '');
+          if (src) {
+            thumbs.push(`<div class="face-mini-thumb" title="ใบหน้า #${i + 1}"><img src="${src}" alt="ใบหน้า ${i + 1}"></div>`);
+          } else {
+            thumbs.push(`<div class="face-mini-thumb face-mini-legacy" title="รหัสใบหน้า AI เดิม #${i + 1}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>${i + 1}</span></div>`);
+          }
         }
-      }
-      facesStripHtml = `
-        <div class="student-faces-strip" onclick="event.stopPropagation()">
+        facesStripHtml = `
+        <div class="student-faces-inline" onclick="event.stopPropagation()">
           ${thumbs.join('')}
           <button type="button" class="face-mini-add" onclick="startRegisterForStudent('${s.studentId}')" title="เพิ่มใบหน้าใหม่ไม่จำกัด">+</button>
         </div>
       `;
-    }
+      }
 
-    return `
-      <div class="student-card student-card-clickable" id="sc-${s.id}" onclick="handleCardClick(event, '${s.studentId}')">
-        <div class="student-card-header-row">
-          <div class="student-card-avatar ${hasFace ? 'avatar-registered' : ''}">
-            ${s.photoUrl
-              ? `<img src="${s.photoUrl}" alt="${s.name}">`
-              : `<span class="avatar-num">#${s.studentNumber || initials(s.name)}</span>`}
-          </div>
-          <div class="student-card-meta">
-            <div class="student-card-sub-header">
-              <span class="student-number-pill">เลขที่ ${s.studentNumber || '—'}</span>
-              <span class="student-card-id">${s.studentId}</span>
+      return `
+        < tr id = "sc-${s.id}" onclick = "handleCardClick(event, '${s.studentId}')" >
+        <td class="cell-mono">${s.studentId}</td>
+        <td>
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div class="entry-avatar" style="width:34px;height:34px;flex-shrink:0;">
+              ${s.photoUrl
+        ? `<img src="${s.photoUrl}" alt="${s.name}">`
+        : `<span style="font-size:0.75rem">${s.studentNumber || initials(s.name)}</span>`}
             </div>
-            <div class="student-card-name" title="คลิกเพื่อเพิ่มใบหน้า ${s.name}">${s.name}</div>
+            <div>
+              <span class="report-num-pill">เลขที่ ${s.studentNumber || '—'}</span>
+              <span style="font-weight:600;color:var(--text-primary);margin-left:4px;">${s.name}</span>
+            </div>
           </div>
-        </div>
-
-        <div class="student-card-tags">
-          <span class="student-card-class">${s.studentClass || 'ม.6/4'}</span>
+        </td>
+        <td><span class="table-tag">${s.studentClass || 'ม.6/4'}</span></td>
+        <td>
           <span class="student-card-face-badge ${hasFace ? 'has-face' : 'no-face'}">
             ${hasFace
-              ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> มี ${faceCount} ใบหน้า`
-              : `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> ยังไม่มีใบหน้า`}
+        ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> มี ${faceCount} ใบหน้า`
+        : `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> ยังไม่มีใบหน้า`}
           </span>
-        </div>
-
-        ${facesStripHtml}
-
-        <div class="student-card-actions" onclick="event.stopPropagation()">
-          <button class="${hasFace ? 'btn-secondary' : 'btn-primary'} btn-sm btn-reg-direct" onclick="startRegisterForStudent('${s.studentId}')">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
-              <circle cx="12" cy="13" r="4"/>
-            </svg>
-            <span>${hasFace ? '+ เพิ่มใบหน้า' : 'ลงทะเบียนใบหน้า'}</span>
-          </button>
-          ${hasFace ? `
-            <button class="btn-danger-outline btn-sm btn-remove-reg" onclick="deleteStudentAction('${s.studentId}')" title="เอาข้อมูลลงทะเบียนทั้งหมดออก">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
-              <span>เอาออก</span>
+        </td>
+        <td>${facesStripHtml}</td>
+        <td style="text-align:center;">
+          <div class="report-actions-cell" onclick="event.stopPropagation()">
+            <button type="button" class="btn-edit-note" onclick="startRegisterForStudent('${s.studentId}')" title="เพิ่มใบหน้าให้นักเรียนคนนี้">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                <circle cx="12" cy="13" r="4"/>
+              </svg>
+              <span>${hasFace ? '+ เพิ่มใบหน้า' : 'ลงทะเบียน'}</span>
             </button>
-          ` : ''}
-        </div>
-      </div>
-    `;
+        <button type="button" class="btn-checkin-manual" onclick="openStudentAttendanceModal('${s.studentId}')" title="เช็คเวลาเรียนรายคนและกราฟ">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="18" y1="20" x2="18" y2="10" />
+            <line x1="12" y1="20" x2="12" y2="4" />
+            <line x1="6" y1="20" x2="6" y2="14" />
+          </svg>
+          <span>เวลาเรียน</span>
+        </button>
+            ${
+        hasFace ? `
+              <button type="button" class="btn-cancel-att" onclick="deleteStudentAction('${s.studentId}')" title="เอาข้อมูลลงทะเบียนทั้งหมดออก">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+                <span>เอาออก</span>
+              </button>
+            ` : ''
+      }
+          </div >
+        </td >
+      </tr >
+        `;
   }).join('');
 }
 
@@ -2324,7 +2535,7 @@ window.deleteStudentAction = async (studentId) => {
   if (!student) return;
   const confirmed = await showConfirm(
     'เอาข้อมูลลงทะเบียนออก',
-    `คุณต้องการเอาข้อมูลใบหน้าของ "${student.name}" ออกจากระบบ หรือไม่? (สถานะจะกลับเป็นยังไม่ลงทะเบียน และสามารถลงทะเบียนใหม่ได้)`
+    `คุณต้องการเอาข้อมูลใบหน้าของ "${student.name}" ออกจากระบบ หรือไม่ ? (สถานะจะกลับเป็นยังไม่ลงทะเบียน และสามารถลงทะเบียนใหม่ได้)`
   );
   if (!confirmed) return;
   await deleteStudent(student.studentId);
@@ -2337,20 +2548,435 @@ window.deleteStudentAction = async (studentId) => {
   populateStudentPicker();
   renderStudentsGrid();
   updateCounters();
-  showToast(`เอาข้อมูลลงทะเบียนของ ${student.name} ออกเรียบร้อยแล้ว`, 'success');
+  showToast(`เอาข้อมูลลงทะเบียนของ ${ student.name } ออกเรียบร้อยแล้ว`, 'success');
 };
+
+// ==========================================
+// STUDENTS ANALYTICS, CHARTS & INDIVIDUAL VIEW
+// ==========================================
+function resolveStorageKeyInfo(storageKey, rec = null) {
+  const raw = String(storageKey || '');
+  const idx = raw.indexOf('__');
+  if (idx > 0) {
+    const dateKey = raw.slice(0, idx);
+    const suffix = raw.slice(idx + 2);
+    const subject = suffix === 'ethics' ? LEGACY_DEFAULT_SUBJECT : suffix;
+    return { dateKey, subject, isLegacy: suffix === 'ethics' };
+  }
+  return {
+    dateKey: raw,
+    subject: rec?.subject || LEGACY_DEFAULT_SUBJECT,
+    isLegacy: true
+  };
+}
+
+function accumulateStatusCounts(target, effStatus) {
+  if (effStatus === 'present') target.present++;
+  else if (effStatus === 'late') target.late++;
+  else if (effStatus === 'leave') target.leave++;
+  else target.noCredit++;
+}
+
+function renderSvgDonutChart(containerEl, counts) {
+  if (!containerEl) return;
+  const present = counts.present || 0;
+  const late = counts.late || 0;
+  const leave = counts.leave || 0;
+  const noCredit = counts.noCredit || 0;
+  const total = present + late + leave + noCredit;
+  const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
+
+  const r = 44;
+  const c = 2 * Math.PI * r;
+  const segments = [
+    { key: 'present', val: present, color: '#10b981', label: 'ตรงเวลา' },
+    { key: 'late', val: late, color: '#f97316', label: 'มาสาย' },
+    { key: 'leave', val: leave, color: '#eab308', label: 'ลา' },
+    { key: 'absent', val: noCredit, color: '#f43f5e', label: 'ขาด/ไม่เช็คเวลา' }
+  ];
+
+  let offset = 0;
+  const arcsHtml = total > 0
+    ? segments.map(seg => {
+      if (seg.val <= 0) return '';
+      const dashLen = (seg.val / total) * c;
+      const arc = `< circle cx = "60" cy = "60" r = "${r}" fill = "none" stroke = "${seg.color}" stroke - width="14" stroke - dasharray="${dashLen.toFixed(2)} ${c.toFixed(2)}" stroke - dashoffset="${(-offset).toFixed(2)}" transform = "rotate(-90 60 60)" /> `;
+      offset += dashLen;
+      return arc;
+    }).join('')
+    : '';
+
+  containerEl.innerHTML = `
+      < div class="donut-svg-box" >
+      <svg viewBox="0 0 120 120" width="126" height="126" aria-hidden="true">
+        <circle cx="60" cy="60" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="14" />
+        ${arcsHtml}
+      </svg>
+      <div class="donut-center-label">
+        <span class="donut-center-pct">${rate}%</span>
+        <span class="donut-center-sub">${total > 0 ? `${total} ครั้ง` : 'ยังไม่มีข้อมูล'}</span>
+      </div>
+    </div >
+      <div class="donut-legend-list">
+        ${segments.map(s => `
+        <div class="donut-legend-item">
+          <span class="donut-legend-left"><i class="lg-dot ${s.key}"></i>${s.label}</span>
+          <strong>${s.val}</strong>
+        </div>
+      `).join('')}
+      </div>
+    `;
+}
+
+function buildStackedBarRowHtml(rowClass, labelText, counts, rightText, onClickAttr = '') {
+  const total = (counts.present || 0) + (counts.late || 0) + (counts.leave || 0) + (counts.noCredit || 0);
+  const pct = (n) => (total > 0 ? ((n / total) * 100).toFixed(2) : '0');
+  const nameClass = rowClass === 'chart-bar-row' ? 'chart-bar-name' : 'stu-bar-label';
+  return `
+      < div class="${rowClass}" ${ onClickAttr } title = "${labelText} (${rightText})" >
+      <div class="${nameClass}">${labelText}</div>
+      <div class="chart-bar-track">
+        ${counts.present ? `<div class="chart-bar-seg present" style="width:${pct(counts.present)}%"></div>` : ''}
+        ${counts.late ? `<div class="chart-bar-seg late" style="width:${pct(counts.late)}%"></div>` : ''}
+        ${counts.leave ? `<div class="chart-bar-seg leave" style="width:${pct(counts.leave)}%"></div>` : ''}
+        ${counts.noCredit ? `<div class="chart-bar-seg absent" style="width:${pct(counts.noCredit)}%"></div>` : ''}
+      </div>
+      <div class="chart-bar-val">${rightText}</div>
+    </div >
+      `;
+}
+
+async function fetchAllAttendanceHistory(forceRefresh = false) {
+  if (!forceRefresh && state.allAttendanceCache && (Date.now() - state.allAttendanceCache.fetchedAt < 60000)) {
+    return state.allAttendanceCache.records;
+  }
+
+  const recordMap = new Map();
+  const putRecord = (dateKey, subject, sid, rec, priority = 1) => {
+    if (!dateKey || !sid) return;
+    const subj = subject || LEGACY_DEFAULT_SUBJECT;
+    const mapKey = `${ dateKey }__${ subj }__${ String(sid) } `;
+    const existing = recordMap.get(mapKey);
+    if (existing && existing.priority > priority) return;
+    const effStatus = getEffectiveRecordStatus(rec, false);
+    recordMap.set(mapKey, {
+      dateKey,
+      subject: subj,
+      studentId: String(sid),
+      name: rec.name || '',
+      time: rec.time || '',
+      timestamp: rec.timestamp || '',
+      status: effStatus,
+      note: rec.note || '',
+      priority
+    });
+  };
+
+  // 1. Local storage full backups
+  const allLocal = lsGetAllAttendance();
+  Object.keys(allLocal).forEach(sKey => {
+    const info = resolveStorageKeyInfo(sKey);
+    const dayMap = allLocal[sKey] || {};
+    Object.keys(dayMap).forEach(sid => {
+      const rec = dayMap[sid];
+      if (rec) putRecord(info.dateKey, rec.subject || info.subject, sid, rec, info.isLegacy ? 1 : 2);
+    });
+  });
+
+  // 2. Local metadata entries (including recovered scans)
+  const allMeta = lsGetAllAttMeta();
+  Object.keys(allMeta).forEach(sKey => {
+    const info = resolveStorageKeyInfo(sKey);
+    const metaDay = allMeta[sKey] || {};
+    Object.keys(metaDay).forEach(sid => {
+      const meta = metaDay[sid];
+      if (!meta) return;
+      const rec = buildRecoveredRecordFromMeta(sKey, sid, meta);
+      putRecord(info.dateKey, rec.subject || info.subject, sid, rec, info.isLegacy ? 0 : 1);
+    });
+  });
+
+  // 3. Supabase remote records
+  if (window.__fcMode === 'supabase' && window.__fcSupabase) {
+    try {
+      const { data, error } = await window.__fcSupabase
+        .from('attendance')
+        .select('*')
+        .order('timestamp', { ascending: false })
+        .limit(2000);
+      if (!error && Array.isArray(data)) {
+        data.forEach(d => {
+          const sKey = d.date_key || '';
+          const info = resolveStorageKeyInfo(sKey, d);
+          const localMeta = lsGetAttMeta(sKey)[d.student_id] || (info.isLegacy ? lsGetAttMeta(info.dateKey)[d.student_id] : {}) || {};
+          const localRec = (allLocal[sKey] || {})[d.student_id] || {};
+          const note = d.note || localMeta.note || localRec.note || '';
+          let st = d.status || localMeta.status || localRec.status || '';
+          if (!st) {
+            if (note.includes('ไม่เช็คเวลาเรียน')) st = 'late_absent';
+            else if (note.includes('ขาดอัตโนมัติ')) st = 'absent';
+            else if (isLeaveNote(note)) st = 'leave';
+            else if (note.includes('สาย')) st = 'late';
+            else st = 'present';
+          }
+          putRecord(info.dateKey, d.subject || localMeta.subject || localRec.subject || info.subject, d.student_id, {
+            name: d.name,
+            studentId: d.student_id,
+            time: d.time,
+            timestamp: d.timestamp,
+            status: st,
+            note,
+            subject: d.subject || info.subject
+          }, info.isLegacy ? 2 : 3);
+        });
+      }
+    } catch (e) {
+      console.warn('fetchAllAttendanceHistory supabase error:', e);
+    }
+  }
+
+  // 4. Current active in-memory attendance for today
+  if (state.todayKey && state.activeSubject && state.todayAttendance) {
+    Object.keys(state.todayAttendance).forEach(sid => {
+      const rec = state.todayAttendance[sid];
+      if (rec) putRecord(state.todayKey, state.activeSubject, sid, rec, 4);
+    });
+  }
+
+  const records = Array.from(recordMap.values()).sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return b.dateKey.localeCompare(a.dateKey);
+    return (b.time || '').localeCompare(a.time || '');
+  });
+
+  state.allAttendanceCache = { fetchedAt: Date.now(), records };
+  return records;
+}
+
+function populateSubjectFilterOptions(selectEl, allLabel = 'ทุกวิชา (รวมทั้งหมด)') {
+  if (!selectEl) return;
+  const current = selectEl.value || 'all';
+  let html = `< option value = "all" > ${ allLabel }</option > `;
+  ALL_TIMETABLE_SUBJECTS.forEach(o => {
+    html += `< option value = "${o.subject}" > ${ o.subject }</option > `;
+  });
+  selectEl.innerHTML = html;
+  selectEl.value = Array.from(selectEl.options).some(opt => opt.value === current) ? current : 'all';
+}
+
+async function renderStudentsAnalytics(forceRefresh = false) {
+  const subjSelect = document.getElementById('students-chart-subject');
+  const donutEl = document.getElementById('class-overview-donut');
+  const barsEl = document.getElementById('class-students-barchart');
+  if (!donutEl || !barsEl) return;
+
+  populateSubjectFilterOptions(subjSelect, 'ทุกวิชา (รวมทั้งหมด)');
+  const selectedSubj = subjSelect?.value || 'all';
+
+  barsEl.innerHTML = `< div class="stu-empty-note" > กำลังโหลดข้อมูลกราฟ...</div > `;
+  const allRecords = await fetchAllAttendanceHistory(forceRefresh);
+  const filtered = selectedSubj === 'all'
+    ? allRecords
+    : allRecords.filter(r => r.subject === selectedSubj);
+
+  const classTotals = { present: 0, late: 0, leave: 0, noCredit: 0 };
+  const perStudentMap = new Map();
+  state.students.forEach(s => {
+    perStudentMap.set(String(s.studentId), { present: 0, late: 0, leave: 0, noCredit: 0 });
+  });
+
+  filtered.forEach(r => {
+    accumulateStatusCounts(classTotals, r.status);
+    const bucket = perStudentMap.get(String(r.studentId));
+    if (bucket) accumulateStatusCounts(bucket, r.status);
+  });
+
+  renderSvgDonutChart(donutEl, classTotals);
+
+  const searchQ = document.getElementById('student-search')?.value?.toLowerCase().trim() || '';
+  const visibleStudents = state.students.filter(s =>
+    (s.name || '').toLowerCase().includes(searchQ) ||
+    (s.studentId || '').toLowerCase().includes(searchQ) ||
+    String(s.studentNumber || '').includes(searchQ)
+  );
+
+  if (visibleStudents.length === 0) {
+    barsEl.innerHTML = `< div class= "stu-empty-note" > ไม่พบรายชื่อนักเรียนที่ตรงกับการค้นหา</div > `;
+    return;
+  }
+
+  barsEl.innerHTML = visibleStudents.map(s => {
+    const c = perStudentMap.get(String(s.studentId)) || { present: 0, late: 0, leave: 0, noCredit: 0 };
+    const total = c.present + c.late + c.leave + c.noCredit;
+    const attended = c.present + c.late;
+    const rate = total > 0 ? Math.round((attended / total) * 100) : 0;
+    const label = `${ s.studentNumber ? s.studentNumber + '. ' : '' }${ s.name }`;
+    const rightText = total > 0 ? `${ rate } % (${ attended } / ${ total })` : '—';
+    return buildStackedBarRowHtml(
+      'chart-bar-row',
+      label,
+      c,
+      rightText,
+      `onclick = "openStudentAttendanceModal('${s.studentId}')"`
+    );
+  }).join('');
+}
+
+window.openStudentAttendanceModal = async (studentId) => {
+  const student = state.students.find(s => String(s.studentId) === String(studentId));
+  if (!student) return;
+  state.activeStudentModalId = String(student.studentId);
+
+  const modal = document.getElementById('student-attendance-modal');
+  const avatarEl = document.getElementById('stu-modal-avatar');
+  const nameEl = document.getElementById('stu-modal-name');
+  const metaEl = document.getElementById('stu-modal-meta');
+  const subjFilter = document.getElementById('stu-modal-subject-filter');
+  const rangeFilter = document.getElementById('stu-modal-range-filter');
+
+  if (avatarEl) {
+    avatarEl.innerHTML = student.photoUrl
+      ? `< img src = "${student.photoUrl}" alt = "${student.name}" > `
+      : `< span > #${ student.studentNumber || initials(student.name) }</span > `;
+  }
+  if (nameEl) nameEl.textContent = student.name;
+  const faceCount = student.descriptors ? student.descriptors.length : 0;
+  if (metaEl) {
+    metaEl.textContent = `เลขที่ ${ student.studentNumber || '—' } • รหัส ${ student.studentId } • ${ student.studentClass || 'ม.6/4' } • มี ${ faceCount } ใบหน้า`;
+  }
+
+  populateSubjectFilterOptions(subjFilter, 'ทุกวิชา (ทั้งหมด)');
+  if (rangeFilter) rangeFilter.value = 'all';
+
+  modal?.classList.remove('hidden');
+  await renderStudentModalContent(false);
+};
+
+window.closeStudentAttendanceModal = () => {
+  document.getElementById('student-attendance-modal')?.classList.add('hidden');
+  state.activeStudentModalId = null;
+};
+
+async function renderStudentModalContent(forceRefresh = false) {
+  const sid = state.activeStudentModalId;
+  if (!sid) return;
+
+  const subjFilterVal = document.getElementById('stu-modal-subject-filter')?.value || 'all';
+  const rangeVal = document.getElementById('stu-modal-range-filter')?.value || 'all';
+
+  const allRecords = await fetchAllAttendanceHistory(forceRefresh);
+  const todayKey = getTodayKey();
+  let stuRecords = allRecords.filter(r => r.studentId === sid);
+
+  if (subjFilterVal !== 'all') {
+    stuRecords = stuRecords.filter(r => r.subject === subjFilterVal);
+  }
+  if (rangeVal === 'today') {
+    stuRecords = stuRecords.filter(r => r.dateKey === todayKey);
+  } else if (rangeVal === '7' || rangeVal === '30') {
+    const days = Number(rangeVal);
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - (days - 1));
+    const cutoffKey = `${ cutoff.getFullYear() } -${ String(cutoff.getMonth() + 1).padStart(2, '0') } -${ String(cutoff.getDate()).padStart(2, '0') } `;
+    stuRecords = stuRecords.filter(r => r.dateKey >= cutoffKey);
+  }
+
+  const counts = { present: 0, late: 0, leave: 0, noCredit: 0 };
+  stuRecords.forEach(r => accumulateStatusCounts(counts, r.status));
+  const total = stuRecords.length;
+  const attended = counts.present + counts.late;
+  const rate = total > 0 ? Math.round((attended / total) * 100) : 0;
+
+  const setKpi = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  setKpi('stu-kpi-present', counts.present);
+  setKpi('stu-kpi-late', counts.late);
+  setKpi('stu-kpi-leave', counts.leave);
+  setKpi('stu-kpi-absent', counts.noCredit);
+  setKpi('stu-kpi-rate', `${ rate }% `);
+
+  renderSvgDonutChart(document.getElementById('stu-donut-chart'), counts);
+
+  // Breakdown Bar Chart: by subject (if viewing all) OR by date (if specific subject)
+  const barsEl = document.getElementById('stu-subject-bars');
+  const barsTitleEl = document.getElementById('stu-bars-title');
+  if (barsEl) {
+    const groupByDate = subjFilterVal !== 'all';
+    if (barsTitleEl) {
+      barsTitleEl.textContent = groupByDate ? `กราฟรายวัน(${ subjFilterVal })` : 'กราฟสรุปตามรายวิชา';
+    }
+    const groups = new Map();
+    stuRecords.forEach(r => {
+      const k = groupByDate ? r.dateKey : r.subject;
+      if (!groups.has(k)) groups.set(k, { present: 0, late: 0, leave: 0, noCredit: 0 });
+      accumulateStatusCounts(groups.get(k), r.status);
+    });
+
+    if (groups.size === 0) {
+      barsEl.innerHTML = `< div class="stu-empty-note" > ยังไม่มีข้อมูลกราฟในช่วงที่เลือก</div > `;
+    } else {
+      barsEl.innerHTML = Array.from(groups.entries()).map(([label, gc]) => {
+        const gTotal = gc.present + gc.late + gc.leave + gc.noCredit;
+        const gAtt = gc.present + gc.late;
+        return buildStackedBarRowHtml('stu-bar-row', label, gc, `${ gAtt }/${gTotal}`);
+}).join('');
+    }
+  }
+
+// History Table
+const tbody = document.getElementById('stu-modal-tbody');
+const emptyEl = document.getElementById('stu-modal-empty');
+if (!tbody) return;
+
+if (stuRecords.length === 0) {
+  tbody.innerHTML = '';
+  emptyEl?.classList.remove('hidden');
+  return;
+}
+
+emptyEl?.classList.add('hidden');
+tbody.innerHTML = stuRecords.map(r => {
+  let badge = '<span class="status-present">เข้าเรียน</span>';
+  if (r.status === 'late') badge = '<span class="status-late">มาสาย</span>';
+  else if (r.status === 'leave') badge = `<span class="status-leave">${r.note?.includes('ลาป่วย') ? 'ลาป่วย' : (r.note?.includes('ลากิจ') ? 'ลากิจ' : 'ลา')}</span>`;
+  else if (r.status === 'late_absent') badge = '<span class="status-absent">ไม่เช็คเวลาเรียน</span>';
+  else if (r.status === 'absent') badge = '<span class="status-absent">ขาดอัตโนมัติ</span>';
+
+  const rowCls = r.status === 'leave' ? 'row-leave' : (r.status === 'late' ? 'row-late' : '');
+  const safeSubj = (r.subject || '').replace(/'/g, "\\'");
+  return `
+      <tr class="${rowCls}">
+        <td class="cell-mono">${r.dateKey}</td>
+        <td>${r.subject}</td>
+        <td class="cell-mono">${r.status !== 'absent' ? (r.time || '—') : '—'}</td>
+        <td>${badge}</td>
+        <td>${r.note || '—'}</td>
+        <td>
+          <button type="button" class="btn-edit-note" onclick="openManualCheckInModal('${sid}', '${r.dateKey}', '${safeSubj}')">
+            <span>แก้ไข</span>
+          </button>
+        </td>
+      </tr>
+    `;
+}).join('');
+}
 
 // ==========================================
 // REPORTS PAGE & MANUAL CHECK-IN
 // ==========================================
 let currentManualCheckIn = { studentId: null, dateKey: null, subjectKey: null };
 
+function isLeaveNote(note) {
+  if (!note) return false;
+  // Strip "เวลา" so Thai words like "ไม่เช็คเวลาเรียน" / "ตรงเวลา" do not match substring "ลา"
+  return String(note).replace(/เวลา/g, '').includes('ลา');
+}
+
 function getEffectiveRecordStatus(rec, autoAbsentActive) {
   if (!rec) {
     return autoAbsentActive ? 'absent' : 'pending';
   }
   const note = rec.note || '';
-  if (rec.status === 'leave' || note.includes('ลา')) return 'leave';
+  if (rec.status === 'late_absent' || note.includes('ไม่เช็คเวลาเรียน')) return 'late_absent';
+  if (rec.status === 'leave' || isLeaveNote(note)) return 'leave';
   if (rec.status === 'absent' || note.includes('ขาดอัตโนมัติ')) return 'absent';
   if (rec.status === 'late' || note.includes('สาย')) return 'late';
   return 'present';
@@ -2486,8 +3112,10 @@ window.saveManualCheckInAction = async () => {
   const statusVal = document.getElementById('modal-checkin-status')?.value || 'present';
   const timeVal = document.getElementById('modal-checkin-time')?.value.trim() || getCurrentTimeHMS(new Date());
   let noteVal = document.getElementById('modal-checkin-note')?.value.trim() || '';
-  if (statusVal === 'leave' && !noteVal.includes('ลา')) {
+  if (statusVal === 'leave' && !isLeaveNote(noteVal)) {
     noteVal = noteVal ? `ลา (${noteVal})` : 'ลา';
+  } else if (statusVal === 'late_absent' && !noteVal.includes('ไม่เช็คเวลาเรียน')) {
+    noteVal = noteVal ? `${noteVal} (ไม่เช็คเวลาเรียน)` : 'มาสายเกิน 10 นาที (ไม่เช็คเวลาเรียน)';
   } else if (statusVal === 'late' && !noteVal) {
     noteVal = 'มาสาย';
   }
@@ -2523,6 +3151,12 @@ window.saveManualCheckInAction = async () => {
     renderRecentCheckIns();
     loadReport(dateKey, subj);
     closeManualCheckInModal();
+    if (state.activeStudentModalId && !document.getElementById('student-attendance-modal')?.classList.contains('hidden')) {
+      renderStudentModalContent(true);
+    }
+    if (state.currentPage === 'students') {
+      renderStudentsAnalytics(true);
+    }
     showToast(`บันทึกการเช็คชื่อ ${student.name} เรียบร้อยแล้ว`, 'success');
   } catch (err) {
     showToast('เกิดข้อผิดพลาด: ' + err.message, 'error');
@@ -2602,6 +3236,8 @@ async function loadReport(dateKey, subjectKey = null) {
       statusBadgeHtml = `<span class="status-late"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> มาสาย</span>`;
     } else if (st === 'present') {
       statusBadgeHtml = `<span class="status-present"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> เข้าเรียน</span>`;
+    } else if (st === 'late_absent') {
+      statusBadgeHtml = `<span class="status-absent"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> ไม่เช็คเวลาเรียน</span>`;
     } else if (st === 'absent') {
       statusBadgeHtml = `<span class="status-absent"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> ขาดอัตโนมัติ</span>`;
     } else {
@@ -2691,6 +3327,8 @@ async function exportCSV(dateKey, subjectKey = null) {
       statusText = 'มาสาย';
     } else if (st === 'present') {
       statusText = 'มาเรียน';
+    } else if (st === 'late_absent') {
+      statusText = 'เช็คชื่อแล้ว (ไม่เช็คเวลาเรียน)';
     } else if (st === 'absent') {
       statusText = 'ขาดเรียน';
     }
@@ -2770,7 +3408,10 @@ function switchPage(page) {
     setTimeout(() => startRegCamera(), 300);
   }
 
-  if (page === 'students') renderStudentsGrid();
+  if (page === 'students') {
+    renderStudentsGrid();
+    renderStudentsAnalytics();
+  }
   if (page === 'reports') {
     const dateInput = document.getElementById('report-date');
     if (!dateInput.value) dateInput.value = getTodayKey();
@@ -3013,6 +3654,8 @@ async function handleSupabaseSetup() {
     if (mDot) mDot.style.background = '#3ecf8e';
 
     await loadStudents();
+    await checkAttendanceSchemaSupport();
+    await syncLocalAttendanceToSupabase();
     await loadTodayAttendance();
     initApp();
   } catch (e) {
@@ -3144,8 +3787,34 @@ function setupEventListeners() {
   });
 
   // Students page
-  document.getElementById('student-search').addEventListener('input', renderStudentsGrid);
+  document.getElementById('student-search').addEventListener('input', () => {
+    renderStudentsGrid();
+    renderStudentsAnalytics();
+  });
   document.getElementById('add-student-quick-btn').addEventListener('click', () => switchPage('register'));
+  document.getElementById('students-chart-subject')?.addEventListener('change', () => renderStudentsAnalytics(false));
+  document.getElementById('refresh-students-chart-btn')?.addEventListener('click', () => renderStudentsAnalytics(true));
+  document.getElementById('toggle-students-chart-btn')?.addEventListener('click', (e) => {
+    const body = document.getElementById('students-chart-body');
+    if (!body) return;
+    const isHidden = body.classList.toggle('hidden');
+    e.currentTarget.textContent = isHidden ? 'แสดงกราฟ' : 'ซ่อนกราฟ';
+  });
+
+  // Individual student attendance modal
+  document.getElementById('close-student-att-modal-btn')?.addEventListener('click', closeStudentAttendanceModal);
+  document.getElementById('stu-modal-add-face-btn')?.addEventListener('click', () => {
+    const sid = state.activeStudentModalId;
+    closeStudentAttendanceModal();
+    if (sid) startRegisterForStudent(sid);
+  });
+  document.getElementById('stu-modal-subject-filter')?.addEventListener('change', () => renderStudentModalContent(false));
+  document.getElementById('stu-modal-range-filter')?.addEventListener('change', () => renderStudentModalContent(false));
+  document.getElementById('student-attendance-modal')?.addEventListener('click', (e) => {
+    if (e.target === document.getElementById('student-attendance-modal')) {
+      closeStudentAttendanceModal();
+    }
+  });
 
   // Attendance Subject selector
   document.getElementById('attendance-subject-select')?.addEventListener('change', (e) => onAttendanceSubjectChange(e.target.value));
@@ -3219,9 +3888,12 @@ async function bootstrap() {
       const mDot = document.getElementById('mobile-cloud-dot');
       if (mDot) mDot.style.background = '#3ecf8e';
       await loadStudents();
+      await checkAttendanceSchemaSupport();
+      await syncLocalAttendanceToSupabase();
       await loadTodayAttendance();
       populateAttendancePeriodControls();
       updateCounters();
+      renderRecentCheckIns();
       renderStudentsGrid();
     }
   } else {

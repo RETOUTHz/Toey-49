@@ -556,22 +556,90 @@
             </div>
           </div>
 
-          <!-- Directory Cards Grid -->
-          <div class="students-grid" id="students-grid">
-            <div class="empty-state">
-              <div class="empty-graphic">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                  <circle cx="9" cy="7" r="4" />
-                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                </svg>
+          <!-- Student Class Attendance Chart & Summary Panel -->
+          <div class="students-analytics-card" id="students-analytics-card">
+            <div class="analytics-header">
+              <div class="analytics-title-group">
+                <div class="analytics-title-row">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <line x1="18" y1="20" x2="18" y2="10" />
+                    <line x1="12" y1="20" x2="12" y2="4" />
+                    <line x1="6" y1="20" x2="6" y2="14" />
+                  </svg>
+                  <h3>กราฟสรุปเวลาเรียนรายบุคคล (ม.6/4)</h3>
+                </div>
+                <p>คลิกแท่งกราฟหรือกด "ดูเวลาเรียน" บนการ์ดเพื่อเช็คประวัติรายคน</p>
               </div>
-              <h3>ยังไม่มีข้อมูลนักเรียน</h3>
-              <p>เริ่มต้นสร้างรายชื่อนักเรียนโดยการกดที่ปุ่ม "ลงทะเบียนเพิ่ม"</p>
+              <div class="analytics-controls">
+                <select id="students-chart-subject" class="form-select analytics-select"
+                  aria-label="กรองวิชาในกราฟ"></select>
+                <button type="button" class="btn-secondary btn-sm" id="refresh-students-chart-btn"
+                  title="โหลดข้อมูลล่าสุด">รีเฟรช</button>
+                <button type="button" class="btn-secondary btn-sm" id="toggle-students-chart-btn">ซ่อนกราฟ</button>
+              </div>
+            </div>
+
+            <div class="analytics-body" id="students-chart-body">
+              <div class="analytics-charts-row">
+                <div class="analytics-donut-box">
+                  <div class="analytics-sub-label">ภาพรวมสถานะทั้งห้อง</div>
+                  <div id="class-overview-donut" class="donut-chart-wrap"></div>
+                </div>
+                <div class="analytics-bars-box">
+                  <div class="analytics-sub-label-row">
+                    <span class="analytics-sub-label">อัตราเวลาเรียนรายคน (คลิกเพื่อดูรายละเอียด)</span>
+                    <div class="chart-legend-mini">
+                      <span><i class="lg-dot present"></i>ตรงเวลา</span>
+                      <span><i class="lg-dot late"></i>สาย</span>
+                      <span><i class="lg-dot leave"></i>ลา</span>
+                      <span><i class="lg-dot absent"></i>ไม่เช็คเวลา/ขาด</span>
+                    </div>
+                  </div>
+                  <div id="class-students-barchart" class="class-barchart-list"></div>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
+
+                <!-- Directory Table Card -->
+                <div class="table-card">
+                  <div class="table-header">
+                    <div class="table-title-group">
+                      <h3>ตารางบัญชีรายชื่อนักเรียน</h3>
+                      <p>คลิกที่แถวหรือกด "เวลาเรียน" เพื่อเช็คประวัติและกราฟรายคน • กด "+ เพิ่มใบหน้า" เพื่อเพิ่มใบหน้า
+                      </p>
+                    </div>
+                  </div>
+                  <div class="table-scroll-wrap">
+                    <table class="report-table students-table">
+                      <thead>
+                        <tr>
+                          <th>รหัสนักเรียน</th>
+                          <th>ชื่อ - นามสกุล</th>
+                          <th>ห้อง / ชั้น</th>
+                          <th>สถานะใบหน้า</th>
+                          <th>ภาพที่เก็บไว้</th>
+                          <th style="text-align:center;">การจัดการ</th>
+                        </tr>
+                      </thead>
+                      <tbody id="students-grid"></tbody>
+                    </table>
+                    <div class="empty-state hidden" id="students-empty">
+                      <div class="empty-graphic">
+                        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          stroke-width="1.5">
+                          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                          <circle cx="9" cy="7" r="4" />
+                          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                        </svg>
+                      </div>
+                      <h3>ยังไม่มีข้อมูลนักเรียน</h3>
+                      <p>เริ่มต้นสร้างรายชื่อนักเรียนโดยการกดที่ปุ่ม "ลงทะเบียนเพิ่ม"</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
       </section>
 
       <!-- PAGE: REPORTS -->
@@ -796,6 +864,7 @@
             <select id="modal-checkin-status" class="form-select">
               <option value="present">มาเรียนตรงเวลา</option>
               <option value="late">มาสาย (เกิน 5 นาที)</option>
+              <option value="late_absent">มาสายเกิน 10 นาที (เช็คชื่อแต่ไม่เช็คเวลาเรียน)</option>
               <option value="leave">ลา (ลาป่วย / ลากิจ)</option>
               <option value="absent">ขาดเรียน</option>
             </select>
@@ -837,6 +906,84 @@
           </svg>
           <span id="save-checkin-btn-text">บันทึกข้อมูล</span>
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== INDIVIDUAL STUDENT ATTENDANCE & CHART MODAL ===== -->
+  <div id="student-attendance-modal" class="modal-overlay hidden">
+    <div class="modal-box student-att-modal-box">
+      <div class="modal-header-row stu-modal-header">
+        <div class="stu-modal-profile">
+          <div class="checkin-avatar stu-modal-avatar" id="stu-modal-avatar"></div>
+          <div>
+            <h2 id="stu-modal-name">ชื่อนักเรียน</h2>
+            <p id="stu-modal-meta">เลขที่ • รหัส • ห้อง</p>
+          </div>
+        </div>
+        <div class="stu-modal-header-actions">
+          <button type="button" class="btn-primary btn-sm" id="stu-modal-add-face-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+            <span>+ เพิ่มใบหน้า</span>
+          </button>
+          <button class="btn-close-modal" id="close-student-att-modal-btn" aria-label="ปิด">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="stu-modal-filters">
+        <select id="stu-modal-subject-filter" class="form-select"></select>
+        <select id="stu-modal-range-filter" class="form-select">
+          <option value="all">ช่วงเวลา: ทั้งหมด</option>
+          <option value="7">7 วันล่าสุด</option>
+          <option value="30">30 วันล่าสุด</option>
+          <option value="today">เฉพาะวันนี้</option>
+        </select>
+      </div>
+
+      <div class="stu-kpi-strip">
+        <div class="stu-kpi-chip emerald"><span>ตรงเวลา</span><strong id="stu-kpi-present">0</strong></div>
+        <div class="stu-kpi-chip orange"><span>มาสาย</span><strong id="stu-kpi-late">0</strong></div>
+        <div class="stu-kpi-chip amber"><span>ลา</span><strong id="stu-kpi-leave">0</strong></div>
+        <div class="stu-kpi-chip rose"><span>ขาด/ไม่เช็คเวลา</span><strong id="stu-kpi-absent">0</strong></div>
+        <div class="stu-kpi-chip indigo"><span>อัตราเข้าเรียน</span><strong id="stu-kpi-rate">0%</strong></div>
+      </div>
+
+      <div class="stu-charts-grid">
+        <div class="stu-chart-panel">
+          <div class="analytics-sub-label">กราฟสัดส่วนเวลาเรียน</div>
+          <div id="stu-donut-chart" class="donut-chart-wrap"></div>
+        </div>
+        <div class="stu-chart-panel">
+          <div class="analytics-sub-label" id="stu-bars-title">กราฟสรุปตามรายวิชา</div>
+          <div id="stu-subject-bars" class="stu-bars-list"></div>
+        </div>
+      </div>
+
+      <div class="stu-history-section">
+        <div class="analytics-sub-label" style="margin-bottom:8px;">ประวัติการเช็คชื่อรายครั้ง</div>
+        <div class="table-scroll-wrap stu-table-wrap">
+          <table class="report-table stu-history-table">
+            <thead>
+              <tr>
+                <th>วันที่</th>
+                <th>วิชา</th>
+                <th>เวลาสแกน</th>
+                <th>สถานะ</th>
+                <th>หมายเหตุ</th>
+                <th>จัดการ</th>
+              </tr>
+            </thead>
+            <tbody id="stu-modal-tbody"></tbody>
+          </table>
+          <div id="stu-modal-empty" class="stu-empty-note hidden">ยังไม่มีประวัติการเช็คชื่อในช่วงที่เลือก</div>
+        </div>
       </div>
     </div>
   </div>

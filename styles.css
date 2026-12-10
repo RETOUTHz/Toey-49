@@ -746,6 +746,11 @@ textarea {
   color: #c2410c;
 }
 
+.recent-status-badge.no-credit {
+  background: var(--rose-soft);
+  color: var(--rose-text);
+}
+
 .viewfinder-card {
   width: 100%;
   background: var(--bg-surface);
@@ -3732,5 +3737,468 @@ textarea {
 
   .total-pill .stat-label {
     display: none;
+  }
+}
+
+/* ========================================================
+   STUDENTS PAGE ANALYTICS & INDIVIDUAL MODAL CHARTS
+   ======================================================== */
+.students-analytics-card {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-xs);
+}
+
+.analytics-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.analytics-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+}
+
+.analytics-title-row h3 {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.analytics-title-group p {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.analytics-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.analytics-select {
+  min-width: 160px;
+  max-width: 240px;
+  font-size: 0.78rem;
+  padding: 5px 10px;
+}
+
+.analytics-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.analytics-charts-row {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.analytics-donut-box,
+.analytics-bars-box,
+.stu-chart-panel {
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+
+.analytics-sub-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.analytics-sub-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.chart-legend-mini {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+
+.chart-legend-mini span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.lg-dot.present {
+  background: #10b981;
+}
+
+.lg-dot.late {
+  background: #f97316;
+}
+
+.lg-dot.leave {
+  background: #eab308;
+}
+
+.lg-dot.absent {
+  background: #f43f5e;
+}
+
+.donut-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.donut-svg-box {
+  position: relative;
+  width: 126px;
+  height: 126px;
+}
+
+.donut-center-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.donut-center-pct {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.1;
+}
+
+.donut-center-sub {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+}
+
+.donut-legend-list {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.donut-legend-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.donut-legend-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.class-barchart-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.chart-bar-row {
+  display: grid;
+  grid-template-columns: 145px 1fr 54px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.chart-bar-row:hover {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.chart-bar-name {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chart-bar-track {
+  height: 10px;
+  background: #e2e8f0;
+  border-radius: 99px;
+  overflow: hidden;
+  display: flex;
+}
+
+.chart-bar-seg {
+  height: 100%;
+  transition: width 0.25s ease;
+}
+
+.chart-bar-seg.present {
+  background: #10b981;
+}
+
+.chart-bar-seg.late {
+  background: #f97316;
+}
+
+.chart-bar-seg.leave {
+  background: #eab308;
+}
+
+.chart-bar-seg.absent {
+  background: #f43f5e;
+}
+
+.chart-bar-val {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Student Card Action Extensions */
+.student-card-actions {
+  flex-wrap: wrap;
+}
+
+.btn-stu-att {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: var(--text-primary);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-stu-att:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+/* Individual Student Modal */
+.student-att-modal-box {
+  max-width: 780px;
+  width: 96%;
+  max-height: 90vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stu-modal-header {
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.stu-modal-profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.stu-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stu-modal-filters {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stu-modal-filters .form-select {
+  flex: 1;
+  min-width: 170px;
+}
+
+.stu-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+}
+
+.stu-kpi-chip {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stu-kpi-chip span {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.stu-kpi-chip strong {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.stu-kpi-chip.emerald strong {
+  color: #059669;
+}
+
+.stu-kpi-chip.orange strong {
+  color: #c2410c;
+}
+
+.stu-kpi-chip.amber strong {
+  color: #b45309;
+}
+
+.stu-kpi-chip.rose strong {
+  color: #e11d48;
+}
+
+.stu-kpi-chip.indigo strong {
+  color: #4f46e5;
+}
+
+.stu-charts-grid {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 12px;
+}
+
+.stu-bars-list {
+  margin-top: 8px;
+  max-height: 195px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.stu-bar-row {
+  display: grid;
+  grid-template-columns: 125px 1fr 48px;
+  align-items: center;
+  gap: 8px;
+}
+
+.stu-bar-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stu-table-wrap {
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.stu-empty-note {
+  padding: 20px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.students-table tbody tr {
+  cursor: pointer;
+}
+
+.student-faces-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  padding: 3px 6px;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.student-faces-inline .face-mini-thumb,
+.student-faces-inline .face-mini-add {
+  width: 26px;
+  height: 26px;
+}
+
+@media (max-width: 768px) {
+
+  .analytics-charts-row,
+  .stu-charts-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stu-kpi-strip {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .chart-bar-row {
+    grid-template-columns: 112px 1fr 46px;
+    gap: 6px;
+  }
+
+  .stu-bar-row {
+    grid-template-columns: 98px 1fr 42px;
   }
 }
