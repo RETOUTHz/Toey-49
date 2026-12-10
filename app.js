@@ -2474,7 +2474,7 @@ function renderStudentsGrid() {
       }
 
       return `
-        < tr id = "sc-${s.id}" onclick = "handleCardClick(event, '${s.studentId}')" >
+      <tr id="sc-${s.id}" onclick="handleCardClick(event, '${s.studentId}')">
         <td class="cell-mono">${s.studentId}</td>
         <td>
           <div style="display:flex;align-items:center;gap:12px;">
@@ -2515,18 +2515,16 @@ function renderStudentsGrid() {
           </svg>
           <span>เวลาเรียน</span>
         </button>
-            ${
-        hasFace ? `
+            ${hasFace ? `
               <button type="button" class="btn-cancel-att" onclick="deleteStudentAction('${s.studentId}')" title="เอาข้อมูลลงทะเบียนทั้งหมดออก">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
                 <span>เอาออก</span>
               </button>
-            ` : ''
-      }
-          </div >
-        </td >
-      </tr >
-        `;
+            ` : ''}
+          </div>
+        </td>
+      </tr>
+    `;
   }).join('');
 }
 
@@ -2600,14 +2598,14 @@ function renderSvgDonutChart(containerEl, counts) {
     ? segments.map(seg => {
       if (seg.val <= 0) return '';
       const dashLen = (seg.val / total) * c;
-      const arc = `< circle cx = "60" cy = "60" r = "${r}" fill = "none" stroke = "${seg.color}" stroke - width="14" stroke - dasharray="${dashLen.toFixed(2)} ${c.toFixed(2)}" stroke - dashoffset="${(-offset).toFixed(2)}" transform = "rotate(-90 60 60)" /> `;
+      const arc = `<circle cx="60" cy="60" r="${r}" fill="none" stroke="${seg.color}" stroke-width="14" stroke-dasharray="${dashLen.toFixed(2)} ${c.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 60 60)" />`;
       offset += dashLen;
       return arc;
     }).join('')
     : '';
 
   containerEl.innerHTML = `
-      < div class="donut-svg-box" >
+    <div class="donut-svg-box">
       <svg viewBox="0 0 120 120" width="126" height="126" aria-hidden="true">
         <circle cx="60" cy="60" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="14" />
         ${arcsHtml}
@@ -2616,16 +2614,16 @@ function renderSvgDonutChart(containerEl, counts) {
         <span class="donut-center-pct">${rate}%</span>
         <span class="donut-center-sub">${total > 0 ? `${total} ครั้ง` : 'ยังไม่มีข้อมูล'}</span>
       </div>
-    </div >
-      <div class="donut-legend-list">
-        ${segments.map(s => `
+    </div>
+    <div class="donut-legend-list">
+      ${segments.map(s => `
         <div class="donut-legend-item">
           <span class="donut-legend-left"><i class="lg-dot ${s.key}"></i>${s.label}</span>
           <strong>${s.val}</strong>
         </div>
       `).join('')}
-      </div>
-    `;
+    </div>
+  `;
 }
 
 function buildStackedBarRowHtml(rowClass, labelText, counts, rightText, onClickAttr = '') {
@@ -2633,7 +2631,7 @@ function buildStackedBarRowHtml(rowClass, labelText, counts, rightText, onClickA
   const pct = (n) => (total > 0 ? ((n / total) * 100).toFixed(2) : '0');
   const nameClass = rowClass === 'chart-bar-row' ? 'chart-bar-name' : 'stu-bar-label';
   return `
-      < div class="${rowClass}" ${ onClickAttr } title = "${labelText} (${rightText})" >
+    <div class="${rowClass}" ${onClickAttr} title="${labelText} (${rightText})">
       <div class="${nameClass}">${labelText}</div>
       <div class="chart-bar-track">
         ${counts.present ? `<div class="chart-bar-seg present" style="width:${pct(counts.present)}%"></div>` : ''}
@@ -2642,8 +2640,8 @@ function buildStackedBarRowHtml(rowClass, labelText, counts, rightText, onClickA
         ${counts.noCredit ? `<div class="chart-bar-seg absent" style="width:${pct(counts.noCredit)}%"></div>` : ''}
       </div>
       <div class="chart-bar-val">${rightText}</div>
-    </div >
-      `;
+    </div>
+  `;
 }
 
 async function fetchAllAttendanceHistory(forceRefresh = false) {
@@ -2755,9 +2753,9 @@ async function fetchAllAttendanceHistory(forceRefresh = false) {
 function populateSubjectFilterOptions(selectEl, allLabel = 'ทุกวิชา (รวมทั้งหมด)') {
   if (!selectEl) return;
   const current = selectEl.value || 'all';
-  let html = `< option value = "all" > ${ allLabel }</option > `;
+  let html = `<option value="all">${allLabel}</option>`;
   ALL_TIMETABLE_SUBJECTS.forEach(o => {
-    html += `< option value = "${o.subject}" > ${ o.subject }</option > `;
+    html += `<option value="${o.subject}">${o.subject}</option>`;
   });
   selectEl.innerHTML = html;
   selectEl.value = Array.from(selectEl.options).some(opt => opt.value === current) ? current : 'all';
@@ -2772,7 +2770,7 @@ async function renderStudentsAnalytics(forceRefresh = false) {
   populateSubjectFilterOptions(subjSelect, 'ทุกวิชา (รวมทั้งหมด)');
   const selectedSubj = subjSelect?.value || 'all';
 
-  barsEl.innerHTML = `< div class="stu-empty-note" > กำลังโหลดข้อมูลกราฟ...</div > `;
+  barsEl.innerHTML = `<div class="stu-empty-note">กำลังโหลดข้อมูลกราฟ...</div>`;
   const allRecords = await fetchAllAttendanceHistory(forceRefresh);
   const filtered = selectedSubj === 'all'
     ? allRecords
@@ -2800,7 +2798,7 @@ async function renderStudentsAnalytics(forceRefresh = false) {
   );
 
   if (visibleStudents.length === 0) {
-    barsEl.innerHTML = `< div class= "stu-empty-note" > ไม่พบรายชื่อนักเรียนที่ตรงกับการค้นหา</div > `;
+    barsEl.innerHTML = `<div class="stu-empty-note">ไม่พบรายชื่อนักเรียนที่ตรงกับการค้นหา</div>`;
     return;
   }
 
@@ -2809,14 +2807,14 @@ async function renderStudentsAnalytics(forceRefresh = false) {
     const total = c.present + c.late + c.leave + c.noCredit;
     const attended = c.present + c.late;
     const rate = total > 0 ? Math.round((attended / total) * 100) : 0;
-    const label = `${ s.studentNumber ? s.studentNumber + '. ' : '' }${ s.name }`;
-    const rightText = total > 0 ? `${ rate } % (${ attended } / ${ total })` : '—';
+    const label = `${s.studentNumber ? s.studentNumber + '. ' : ''}${s.name}`;
+    const rightText = total > 0 ? `${rate}% (${attended}/${total})` : '—';
     return buildStackedBarRowHtml(
       'chart-bar-row',
       label,
       c,
       rightText,
-      `onclick = "openStudentAttendanceModal('${s.studentId}')"`
+      `onclick="openStudentAttendanceModal('${s.studentId}')"`
     );
   }).join('');
 }
@@ -2835,13 +2833,13 @@ window.openStudentAttendanceModal = async (studentId) => {
 
   if (avatarEl) {
     avatarEl.innerHTML = student.photoUrl
-      ? `< img src = "${student.photoUrl}" alt = "${student.name}" > `
-      : `< span > #${ student.studentNumber || initials(student.name) }</span > `;
+      ? `<img src="${student.photoUrl}" alt="${student.name}">`
+      : `<span>#${student.studentNumber || initials(student.name)}</span>`;
   }
   if (nameEl) nameEl.textContent = student.name;
   const faceCount = student.descriptors ? student.descriptors.length : 0;
   if (metaEl) {
-    metaEl.textContent = `เลขที่ ${ student.studentNumber || '—' } • รหัส ${ student.studentId } • ${ student.studentClass || 'ม.6/4' } • มี ${ faceCount } ใบหน้า`;
+    metaEl.textContent = `เลขที่ ${student.studentNumber || '—'} • รหัส ${student.studentId} • ${student.studentClass || 'ม.6/4'} • มี ${faceCount} ใบหน้า`;
   }
 
   populateSubjectFilterOptions(subjFilter, 'ทุกวิชา (ทั้งหมด)');
@@ -2876,7 +2874,7 @@ async function renderStudentModalContent(forceRefresh = false) {
     const days = Number(rangeVal);
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - (days - 1));
-    const cutoffKey = `${ cutoff.getFullYear() } -${ String(cutoff.getMonth() + 1).padStart(2, '0') } -${ String(cutoff.getDate()).padStart(2, '0') } `;
+    const cutoffKey = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, '0')}-${String(cutoff.getDate()).padStart(2, '0')}`;
     stuRecords = stuRecords.filter(r => r.dateKey >= cutoffKey);
   }
 
@@ -2891,7 +2889,7 @@ async function renderStudentModalContent(forceRefresh = false) {
   setKpi('stu-kpi-late', counts.late);
   setKpi('stu-kpi-leave', counts.leave);
   setKpi('stu-kpi-absent', counts.noCredit);
-  setKpi('stu-kpi-rate', `${ rate }% `);
+  setKpi('stu-kpi-rate', `${rate}%`);
 
   renderSvgDonutChart(document.getElementById('stu-donut-chart'), counts);
 
@@ -2901,7 +2899,7 @@ async function renderStudentModalContent(forceRefresh = false) {
   if (barsEl) {
     const groupByDate = subjFilterVal !== 'all';
     if (barsTitleEl) {
-      barsTitleEl.textContent = groupByDate ? `กราฟรายวัน(${ subjFilterVal })` : 'กราฟสรุปตามรายวิชา';
+      barsTitleEl.textContent = groupByDate ? `กราฟรายวัน (${subjFilterVal})` : 'กราฟสรุปตามรายวิชา';
     }
     const groups = new Map();
     stuRecords.forEach(r => {
@@ -2911,13 +2909,13 @@ async function renderStudentModalContent(forceRefresh = false) {
     });
 
     if (groups.size === 0) {
-      barsEl.innerHTML = `< div class="stu-empty-note" > ยังไม่มีข้อมูลกราฟในช่วงที่เลือก</div > `;
+      barsEl.innerHTML = `<div class="stu-empty-note">ยังไม่มีข้อมูลกราฟในช่วงที่เลือก</div>`;
     } else {
       barsEl.innerHTML = Array.from(groups.entries()).map(([label, gc]) => {
         const gTotal = gc.present + gc.late + gc.leave + gc.noCredit;
         const gAtt = gc.present + gc.late;
-        return buildStackedBarRowHtml('stu-bar-row', label, gc, `${ gAtt }/${gTotal}`);
-}).join('');
+        return buildStackedBarRowHtml('stu-bar-row', label, gc, `${gAtt}/${gTotal}`);
+      }).join('');
     }
   }
 
