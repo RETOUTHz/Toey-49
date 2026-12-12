@@ -1,0 +1,9 @@
+{
+  "install": "if ! command -v python3 >/dev/null 2>&1; then sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3; fi && chmod +x start.sh && python3 --version",
+  "terminals": [
+    {
+      "name": "FaceClass Server",
+      "command": "python3 -m http.server 3456"
+    }
+  ]
+}
